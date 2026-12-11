@@ -44,6 +44,7 @@ def _make_rfc(
     ad=None,
     draft=None,
     group_list_email="",
+    group=None,
     obsoleted_by=None,
     updated_by=None,
 ):
@@ -53,7 +54,9 @@ def _make_rfc(
         published=date(2020, 6, 1),
         status=RfcStatus(slug="inf", name=status_name),
         authors=authors if authors is not None else [_make_author()],
-        group=Group(acronym="testgroup", name="Test Group"),
+        group=group
+        if group is not None
+        else Group(acronym="testgroup", name="Test Group"),
         area=area,
         stream=StreamName(slug=stream_slug, name=stream_slug.upper()),
         ad=ad,
@@ -103,6 +106,30 @@ class UpdateRfcMetadataTest(TestCase):
         RfcMetadataFactory(rfc_number=1234, title="Old Title")
         self._run(_make_page([_make_rfc(1234, title="New Title")]))
         self.assertEqual(RfcMetadata.objects.get(rfc_number=1234).title, "New Title")
+
+    def test_updating_existing_rfc_updates_resolved_routing(self):
+        RfcMetadataFactory(
+            rfc_number=1234,
+            group_acronym="oldgroup",
+            group_list_email="old@example.com",
+            area_acronym="art",
+        )
+        self._run(
+            _make_page(
+                [
+                    _make_rfc(
+                        1234,
+                        group=Group(acronym="newgroup", name="New Group"),
+                        group_list_email="new@example.com",
+                        area=Area(acronym="ops", name="Operations"),
+                    )
+                ]
+            )
+        )
+        rfc = RfcMetadata.objects.get(rfc_number=1234)
+        self.assertEqual(rfc.resolved_group_acronym, "newgroup")
+        self.assertEqual(rfc.resolved_group_list_email, "new@example.com")
+        self.assertEqual(rfc.resolved_area, "ops")
 
     # --- area assignment ---
 
