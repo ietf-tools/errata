@@ -60,6 +60,17 @@ class GetAdEmailsTest(TestCase):
         erratum = _fetch(ErratumFactory(rfc_metadata=rfc, rfc_number=rfc.rfc_number))
         self.assertEqual(get_ad_emails(erratum), ["gen-ad@example.com"])
 
+    def test_none_group_with_assignment_to_own_area_keeps_it(self):
+        RfcMetadataFactory(area_acronym="gen", area_ad_emails="gen-ad@example.com")
+        rfc = RfcMetadataFactory(
+            group_acronym="none",
+            area_acronym="ops",
+            area_assignment="ops",
+            area_ad_emails="ops-ad@example.com",
+        )
+        erratum = _fetch(ErratumFactory(rfc_metadata=rfc, rfc_number=rfc.rfc_number))
+        self.assertEqual(get_ad_emails(erratum), ["ops-ad@example.com"])
+
     def test_no_redirect_returns_own_area_ad_emails(self):
         rfc = RfcMetadataFactory(
             group_acronym="httpbis",

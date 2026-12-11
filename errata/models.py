@@ -219,6 +219,16 @@ class RfcMetadata(models.Model):
 
     def save(self, *args, **kwargs):
         self.resolve_routing()
+        # The sync's update_or_create saves only the fields it was given, so
+        # add the resolved ones, or they'd keep their old values.
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            kwargs["update_fields"] = {
+                *update_fields,
+                "resolved_area",
+                "resolved_group_acronym",
+                "resolved_group_list_email",
+            }
         super().save(*args, **kwargs)
 
     def resolve_routing(self, replacements=None, assigned_area=None):
