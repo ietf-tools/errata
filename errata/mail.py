@@ -40,7 +40,11 @@ def get_ad_emails(erratum):
     metadata = erratum.rfc_metadata
     # RfcMetadata.resolve_routing applies the area assignment and closed areas.
     target_acronym = metadata.resolved_area
-    if target_acronym == metadata.area_acronym and metadata.group_acronym == "none":
+    if (
+        not metadata.assigned_area
+        and target_acronym == metadata.area_acronym
+        and metadata.group_acronym == "none"
+    ):
         target_acronym = "gen"
     if target_acronym == metadata.area_acronym:
         # datatracker group information reflects the current area,
