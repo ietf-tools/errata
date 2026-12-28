@@ -66,6 +66,9 @@ for _bucket in STORAGE_BUCKETS:
         },
     }
 
+# Tests never call Jev, whatever the environment has.
+JEV_API_KEY = ""
+
 # Suppress log output during tests. assertLogs / assertNoLogs install their own
 # handlers on demand and are unaffected by this configuration.
 LOGGING = {

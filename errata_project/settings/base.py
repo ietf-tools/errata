@@ -279,6 +279,10 @@ STORAGES = {
 
 DEFAULT_REQUESTS_TIMEOUT = 10
 
+# Spam screening by Jev (TypeSafe AI), a hosted service. Unset means nothing is sent
+# to it. See errata/jev.py for what is.
+JEV_API_KEY = os.environ.get("ERRATA_JEV_API_KEY", "")
+
 BOOTSTRAP5 = {
     "css_url": "/static/css/bootstrap.min.css",
     "javascript_url": "/static/js/bootstrap.bundle.min.js",

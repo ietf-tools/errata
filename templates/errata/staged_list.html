@@ -1,12 +1,21 @@
 {% extends "base.html" %}
 {% load django_bootstrap5 filters %}
 
-{% block title %}Staged Errata{% endblock %}
+{% block title %}{% if likely_spam %}Likely Spam{% else %}Staged Errata{% endif %}{% endblock %}
 
 {% block content %}
 <div class="container mt-4">
-    <h2>Staged Errata</h2>
+    <h2>{% if likely_spam %}Likely Spam{% else %}Staged Errata{% endif %}</h2>
     <p class="text-muted">Total reports: {{ staged_errata|length }}</p>
+    {% if likely_spam %}
+        <p>Automatic checks think these submitted reports are spam. The checks make mistakes, so look at each one before deleting it. Nothing is deleted until you do so.</p>
+        <p>
+            {% if staged_errata %}<a href="{% url 'errata_staged_bulk_delete' %}?screened=likely_spam" class="btn btn-warning">Delete in Bulk</a>{% endif %}
+            <a href="{% url 'errata_staged_list' %}" class="btn btn-outline-primary">Other Staged Errata ({{ other_count }})</a>
+        </p>
+    {% elif other_count %}
+        <p><a href="{% url 'errata_likely_spam_list' %}" class="btn btn-outline-primary">Likely Spam ({{ other_count }})</a></p>
+    {% endif %}
     {% for erratum in staged_errata %}
     <div class="card mb-4 border-primary">
         <div class="card-header bg-primary text-light">
@@ -25,6 +34,7 @@
         {% if erratum.rfc_metadata.has_replacement_group %}
             <p class="mb-0 bg-warning text-light">Replacement group: {{ erratum.rfc_metadata.resolved_group_acronym }}</p>
         {% endif %}
+        {% include "errata/screening_results.html" %}
         {% include "errata/staged_erratum_card_body.html" %}
         <hr>
         <div class="card-body">
@@ -34,12 +44,12 @@
                 <button type="submit" class="btn btn-primary" name="action" value="edit">Edit</button>
                 <button type="submit" class="btn btn-primary" name="action" value="post_editorial">Add to Unverified as Editorial</button>
                 <button type="submit" class="btn btn-primary" name="action" value="post_technical">Add to Unverified as Technical</button>
-                <button type="submit" class="btn btn-warning" name="action" value="delete">Delete (Spam)</button>
+                <button type="submit" class="btn btn-warning" name="action" value="delete">Delete</button>
             </form>
         </div>
     </div>
     {% empty %}
-       <p>There are currently no submitted Staged Errata.</p>
+       <p>There are currently no submitted Staged Errata{% if likely_spam %} that look like spam{% endif %}.</p>
     {% endfor %}
 </div>
 {% endblock %}

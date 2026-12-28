@@ -19,6 +19,7 @@ from .models import (
     ErratumType,
     GroupReplacement,
     RfcMetadata,
+    ScreeningDecision,
     StagedErratum,
     Status,
 )
@@ -214,6 +215,23 @@ class StagedErratumAdmin(admin.ModelAdmin):
 
 
 admin.site.register(StagedErratum, StagedErratumAdmin)
+
+
+# What the RPC decided is a record, and the screening pages write it.
+@admin.register(ScreeningDecision)
+class ScreeningDecisionAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
+    search_fields = ["rfc_number", "email_domain", "decided_by_name"]
+    list_display = [
+        "submitted_at",
+        "rfc_number",
+        "decision",
+        "likely_spam",
+        "email_domain",
+        "country",
+        "decided_at",
+        "decided_by_name",
+    ]
+    list_filter = ["decision", "likely_spam", "country"]
 
 
 @admin.register(DirtyBits)

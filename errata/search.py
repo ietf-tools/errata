@@ -9,6 +9,7 @@ from errata_auth.utils import current_area
 
 from .forms import ErrataSearchForm, ReportedErrataFilterForm, StagedErrataFilterForm
 from .models import Erratum, StagedErratum, StagedErratumStatus
+from .screening import with_likely_spam
 
 
 def search_errata(form: ErrataSearchForm):
@@ -123,5 +124,9 @@ def filter_staged_errata(form: StagedErrataFilterForm):
     if form.cleaned_data.get("date_to"):
         staged_errata = staged_errata.filter(
             submitted_at__date__lte=form.cleaned_data["date_to"]
+        )
+    if form.cleaned_data.get("screened"):
+        staged_errata = with_likely_spam(
+            staged_errata, form.cleaned_data["screened"] == "likely_spam"
         )
     return staged_errata

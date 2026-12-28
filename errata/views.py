@@ -3,8 +3,10 @@
 import datetime
 import json
 import logging
+import re
 import urllib.parse
 
+from django.db import transaction
 from django.db.models import Count
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -36,11 +38,19 @@ from .models import (
     ErratumType,
     GroupReplacement,
     RfcMetadata,
+    ScreeningDecision,
     StagedErratum,
     StagedErratumStatus,
     Status,
 )
 from .routing import preview_area_assignment, preview_group_replacement
+from .screening import (
+    monthly_statistics,
+    queue_screening,
+    record_decision,
+    spam_summary,
+    with_likely_spam,
+)
 from .search import filter_reported_errata, filter_staged_errata, search_errata
 from .tasks import update_rfc_metadata_task
 from .utils import can_classify, unverified_errata, with_rfc_has_verified
@@ -169,6 +179,17 @@ def new_edit(request, staged_erratum_id):
     )
 
 
+def _submitter_country(request):
+    """Return the two-character code Cloudflare gives for the submitter's country.
+
+    Blank if there isn't one, as when Cloudflare can't tell or isn't in front.
+    """
+    country = request.headers.get("CF-IPCountry", "").upper()
+    if country == "XX" or not re.fullmatch(r"[A-Z0-9]{2}", country):
+        return ""
+    return country
+
+
 def new_preview(request, staged_erratum_id):
     staged_erratum = get_object_or_404(StagedErratum, id=staged_erratum_id)
     if staged_erratum.entry_status == StagedErratumStatus.SUBMITTED:
@@ -187,7 +208,9 @@ def new_preview(request, staged_erratum_id):
         elif "submit_for_screening" in request.POST:
             staged_erratum.entry_status = StagedErratumStatus.SUBMITTED
             staged_erratum.submitted_at = datetime.datetime.now(datetime.UTC)
+            staged_erratum.submitter_country = _submitter_country(request)
             staged_erratum.save()
+            queue_screening(staged_erratum)
             return render(
                 request,
                 "errata/new_submission_success.html",
@@ -203,8 +226,13 @@ def new_preview(request, staged_erratum_id):
     )
 
 
+def _staged_queue_url(likely_spam):
+    return reverse("errata_likely_spam_list" if likely_spam else "errata_staged_list")
+
+
 @role_required("rpc")
-def staged_list(request):
+def staged_list(request, likely_spam=False):
+    """Show the submitted reports that are, or aren't, likely spam."""
     if request.method == "POST":
         uuid = request.POST.get("uuid")
         action = request.POST.get("action")
@@ -225,16 +253,31 @@ def staged_list(request):
             )
         else:
             pass
+    submitted = StagedErratum.objects.filter(entry_status=StagedErratumStatus.SUBMITTED)
     staged_errata = with_rfc_has_verified(
-        StagedErratum.objects.filter(entry_status=StagedErratumStatus.SUBMITTED)
-        .select_related("rfc_metadata__area_assignment")
+        with_likely_spam(submitted, likely_spam)
+        .select_related("rfc_metadata__area_assignment", "screening")
         .order_by("submitted_at")
     )
     return render(
         request,
         "errata/staged_list.html",
-        dict(staged_errata=staged_errata),
+        dict(
+            staged_errata=staged_errata,
+            likely_spam=likely_spam,
+            other_count=with_likely_spam(submitted, not likely_spam).count(),
+        ),
     )
+
+
+def _delete_reason(request):
+    """Return the reason given for a deletion, or None if it isn't a known one.
+
+    A page opened before reasons were added sends none. Its button said "Delete
+    (Spam)".
+    """
+    reason = request.POST.get("reason", ScreeningDecision.Decision.SPAM)
+    return reason if reason in ScreeningDecision.DELETE_REASONS else None
 
 
 @role_required("rpc")
@@ -247,6 +290,7 @@ def staged_bulk_delete(request):
     the round trip and can be re-derived for "select all matching".
     """
     if request.method == "POST":
+        reason = _delete_reason(request)
         # The "select_all_matching" branch is currently unreachable from the UI:
         # with no pagination the template's single "Select all" checks every row,
         # so the "selected" list already covers the whole filtered set. It is kept
@@ -259,11 +303,17 @@ def staged_bulk_delete(request):
             staged_errata = StagedErratum.objects.filter(
                 id__in=selected_ids, entry_status=StagedErratumStatus.SUBMITTED
             )
-        deleted_ids = list(staged_errata.values_list("id", flat=True))
+        deleted_ids = []
+        if reason is not None:
+            with transaction.atomic():
+                # Locked so that each report's decision is recorded only once.
+                for staged_erratum in staged_errata.select_for_update():
+                    record_decision(staged_erratum, reason, request.user)
+                    deleted_ids.append(staged_erratum.pk)
+                StagedErratum.objects.filter(pk__in=deleted_ids).delete()
         if deleted_ids:
-            staged_errata.delete()
             logger.info(
-                f"Bulk deleted {len(deleted_ids)} staged errata: "
+                f"Bulk deleted {len(deleted_ids)} staged errata as {reason}: "
                 f"{', '.join(str(pk) for pk in deleted_ids)}"
             )
         # Reconstruct the GET URL with the incoming querystring. Sanitize the
@@ -283,11 +333,15 @@ def staged_bulk_delete(request):
                     url = f"{url}?{urllib.parse.urlencode(safe_params)}"
         return redirect(url)
     filter_form = StagedErrataFilterForm(request.GET or None)
-    staged_errata = filter_staged_errata(filter_form)
+    staged_errata = filter_staged_errata(filter_form).select_related("screening")
     return render(
         request,
         "errata/staged_bulk_delete.html",
-        dict(staged_errata=staged_errata, filter_form=filter_form),
+        dict(
+            staged_errata=staged_errata,
+            filter_form=filter_form,
+            delete_reasons=ScreeningDecision.DELETE_REASONS,
+        ),
     )
 
 
@@ -296,16 +350,27 @@ def staged_confirm_delete(request, staged_erratum_id):
     staged_erratum = get_object_or_404(StagedErratum, id=staged_erratum_id)
     if request.method == "POST":
         action = request.POST.get("action")
-        if action == "delete":
-            logger.info(f"Deleted staged erratum {staged_erratum.pk}")
-            staged_erratum.delete()
-            return redirect("errata_staged_list")
+        reason = _delete_reason(request)
+        if action == "delete" and reason is not None:
+            with transaction.atomic():
+                staged_erratum = get_object_or_404(
+                    StagedErratum.objects.select_for_update(), id=staged_erratum_id
+                )
+                likely_spam = staged_erratum.likely_spam
+                record_decision(staged_erratum, reason, request.user)
+                staged_erratum.delete()
+            logger.info(f"Deleted staged erratum {staged_erratum_id} as {reason}")
+            return redirect(_staged_queue_url(likely_spam))
         else:
             pass
     return render(
         request,
         "errata/staged_erratum_confirm_delete.html",
-        dict(erratum=staged_erratum),
+        dict(
+            erratum=staged_erratum,
+            delete_reasons=ScreeningDecision.DELETE_REASONS,
+            queue_url=_staged_queue_url(staged_erratum.likely_spam),
+        ),
     )
 
 
@@ -330,6 +395,7 @@ def staged_rpc_edit(request, staged_erratum_id):
             staged_erratum.corrected_text = form.cleaned_data["corrected_text"]
             staged_erratum.notes = form.cleaned_data["notes"]
             staged_erratum.save()
+            queue_screening(staged_erratum)
             return redirect("errata_staged_list")
     else:
         form = EditStagedErratumForm(
@@ -359,34 +425,58 @@ def staged_rpc_add_to_unverified(request, staged_erratum_id, erratum_type):
         action = request.POST.get("action", "")
         if action == "confirm":
             reported = Status.objects.get(slug="reported")
-            erratum = Erratum.objects.create(
-                rfc_number=staged_erratum.rfc_number,
-                rfc_metadata_id=staged_erratum.rfc_number,
-                status=reported,
-                erratum_type=erratum_type,
-                section=staged_erratum.section,
-                orig_text=staged_erratum.orig_text,
-                corrected_text=staged_erratum.corrected_text,
-                submitter_name=staged_erratum.submitter_name,
-                submitter_email=staged_erratum.submitter_email,
-                notes=staged_erratum.notes,
-                submitted_at=staged_erratum.submitted_at,
-                # created_at gets default of now
-                # updated_at is an AutoDateTimeField
-                formats=staged_erratum.formats,
-            )
-            staged_erratum.delete()
+            with transaction.atomic():
+                staged_erratum = get_object_or_404(
+                    StagedErratum.objects.select_for_update(), id=staged_erratum_id
+                )
+                likely_spam = staged_erratum.likely_spam
+                erratum = Erratum.objects.create(
+                    rfc_number=staged_erratum.rfc_number,
+                    rfc_metadata_id=staged_erratum.rfc_number,
+                    status=reported,
+                    erratum_type=erratum_type,
+                    section=staged_erratum.section,
+                    orig_text=staged_erratum.orig_text,
+                    corrected_text=staged_erratum.corrected_text,
+                    submitter_name=staged_erratum.submitter_name,
+                    submitter_email=staged_erratum.submitter_email,
+                    notes=staged_erratum.notes,
+                    submitted_at=staged_erratum.submitted_at,
+                    # created_at gets default of now
+                    # updated_at is an AutoDateTimeField
+                    formats=staged_erratum.formats,
+                )
+                record_decision(
+                    staged_erratum, ScreeningDecision.Decision.ACCEPTED, request.user
+                )
+                staged_erratum.delete()
             logger.info(
                 f"Promoted staged erratum {staged_erratum_id} to Erratum {erratum.pk}"
             )
             send_new_erratum_notification(erratum, request.user)
-            return redirect("errata_staged_list")
+            return redirect(_staged_queue_url(likely_spam))
         else:
             pass
     return render(
         request,
         "errata/staged_add_to_unverified.html",
         dict(erratum=staged_erratum, erratum_type=erratum_type),
+    )
+
+
+@role_required("rpc")
+def rpc_screening_statistics(request):
+    since = datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=90)
+    return render(
+        request,
+        "errata/rpc_screening_statistics.html",
+        dict(
+            months=monthly_statistics(),
+            summaries=[
+                ("Last 90 days", spam_summary(since)),
+                ("Since records began", spam_summary()),
+            ],
+        ),
     )
 
 

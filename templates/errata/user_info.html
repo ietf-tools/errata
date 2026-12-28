@@ -18,6 +18,7 @@
                     <div>
                         {% if user|has_role:"rpc" %}
                             <a href="{% url 'errata_staged_list' %}" class="btn btn-primary">Screen Staged Errata Reports</a>
+                            <a href="{% url 'errata_likely_spam_list' %}" class="btn btn-primary">Review Likely Spam</a>
                             <a href="{% url 'errata_staged_bulk_delete' %}" class="btn btn-primary">Bulk Delete Staged Errata</a>
                         {% endif %}
                         {% if user|has_role:"rpc,verifier" %}
@@ -28,6 +29,7 @@
                         <div class="mt-4">
                             <a href="{% url 'errata_rpc_area_assignments' %}" class="btn btn-primary">Manage Area Assignments</a>
                             <a href="{% url 'errata_rpc_group_replacements' %}" class="btn btn-primary">Manage Group Replacements</a>
+                            <a href="{% url 'errata_rpc_screening_statistics' %}" class="btn btn-primary">Screening Statistics</a>
                         </div>
                         <div class="mt-4">
                             <a href="{% url 'errata_rpc_force_metadata_update' %}" class="btn btn-danger">Force RFC Metadata Update</a>

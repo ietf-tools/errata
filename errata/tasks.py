@@ -12,6 +12,7 @@ from django.db.models import F
 
 from utils.task_utils import RetryTask
 
+from . import screening
 from .models import DirtyBits, Erratum, MailMessage
 from .utils import errata_json, update_rfc_metadata
 
@@ -48,6 +49,29 @@ def send_mail_task(message_id):
         # Always increment this
         MailMessage.objects.filter(pk=message_id).update(attempts=F("attempts") + 1)
     message.delete()
+
+
+class ScreeningTask(RetryTask):
+    max_retries = 4 * 24  # every 15 minutes for a day
+
+
+@shared_task(base=ScreeningTask, autoretry_for=(screening.CheckUnavailable,))
+def screen_staged_erratum_task(staged_erratum_id):
+    screening.screen(staged_erratum_id)
+
+
+@shared_task
+def screen_staged_errata_task(limit=50):
+    """Queue submitted reports that haven't been checked for spam, oldest first.
+
+    Run this by hand from the admin when screening is first deployed, and to fill
+    gaps left by a failure. The limit keeps one run inside Jev's rate limit. Run it
+    again for the rest.
+    """
+    unscreened = list(screening.unscreened_errata()[:limit])
+    for staged_erratum in unscreened:
+        screening.queue_screening(staged_erratum)
+    logger.info(f"Queued {len(unscreened)} staged errata for screening")
 
 
 @shared_task

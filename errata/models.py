@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from email.policy import EmailPolicy
 
 from django import forms
+from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
 from django.contrib.postgres.forms import SimpleArrayField
 from django.core.exceptions import ValidationError
@@ -15,6 +16,8 @@ from simple_history.models import HistoricalRecords
 
 from errata_auth.utils import current_area
 from errata_project.mail import EmailMessage, make_message_id
+
+from . import jev
 
 
 class Name(models.Model):
@@ -507,12 +510,164 @@ class StagedErratum(models.Model):
         blank=True,
         help_text="A list of formats. Possible values: 'HTML', 'PDF', and 'TXT'.",
     )
+    submitter_country = models.CharField(
+        max_length=2,
+        blank=True,
+        help_text="Where Cloudflare placed the submitter, as a two-character code.",
+    )
 
     def __str__(self):
         return f"StagedErratum {self.id} for RFC {self.rfc_number}"
 
     class Meta:
         verbose_name_plural = "StagedErrata"
+
+    @property
+    def likely_spam(self):
+        """Whether screening says so. False until the report has been screened."""
+        try:
+            return self.screening.likely_spam
+        except Screening.DoesNotExist:
+            return False
+
+
+class ScreeningResults(models.Model):
+    """What the spam checks found. Blank or null means a check hasn't been made."""
+
+    class Quote(models.TextChoices):
+        EXACT = "exact", "Quoted exactly"
+        PARTLY = "partly", "Partly quoted"
+        NOT_FOUND = "not_found", "Not found in the RFC"
+        EMPTY = "empty", "No original text"
+        NO_RFC_TEXT = "no_rfc_text", "The RFC has no text version to compare with"
+
+    quote = models.CharField(max_length=16, choices=Quote.choices, blank=True)
+    word_count = models.PositiveIntegerField(null=True, blank=True)
+    outside_links = ArrayField(
+        models.CharField(max_length=255), default=list, blank=True
+    )
+    seconds_on_form = models.PositiveIntegerField(null=True, blank=True)
+    # The probability of a yes to each of jev.QUESTIONS, and which model and
+    # wording gave them.
+    jev_answers = models.JSONField(default=dict, blank=True)
+    classifier = models.CharField(max_length=64, blank=True)
+
+    class Meta:
+        abstract = True
+
+
+class Screening(ScreeningResults):
+    """The spam checks on a staged erratum. Deleted with it.
+
+    What was found is stored, not whether it means spam. That is worked out when
+    the results are shown, so a change of threshold applies to every report.
+    """
+
+    # A report with fewer words than this in all, whose original text isn't in the
+    # RFC, is likely spam. From October to December 2026 that was true of 76 of 109
+    # deleted reports and none of 176 accepted ones.
+    FEW_WORDS = 30
+    UNQUOTED = (ScreeningResults.Quote.NOT_FOUND, ScreeningResults.Quote.EMPTY)
+
+    staged_erratum = models.OneToOneField(
+        StagedErratum, on_delete=models.CASCADE, related_name="screening"
+    )
+    # Of the report as it was when checked, so that an edited one is checked again.
+    report_hash = models.CharField(max_length=64)
+    # Why Jev hasn't answered, in words the RPC can use. Nothing from the report.
+    jev_error = models.CharField(max_length=255, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Screening of {self.staged_erratum_id}"
+
+    @classmethod
+    def likely_spam_q(cls):
+        """The database's version of likely_spam. Keep the two the same."""
+        return models.Q(
+            classifier=jev.CLASSIFIER,
+            jev_answers__meaningful__lt=jev.MEANINGFUL_THRESHOLD,
+        ) | models.Q(quote__in=cls.UNQUOTED, word_count__lt=cls.FEW_WORDS)
+
+    @property
+    def jev_doubts(self):
+        return (
+            self.classifier == jev.CLASSIFIER
+            and self.jev_answers["meaningful"] < jev.MEANINGFUL_THRESHOLD
+        )
+
+    @property
+    def short_and_unquoted(self):
+        return (
+            self.quote in self.UNQUOTED
+            and self.word_count is not None
+            and self.word_count < self.FEW_WORDS
+        )
+
+    @property
+    def likely_spam(self):
+        return self.jev_doubts or self.short_and_unquoted
+
+    @property
+    def spam_reasons(self):
+        reasons = []
+        if self.jev_doubts:
+            reasons.append("Jev doubts that this is meaningful technical writing")
+        if self.short_and_unquoted:
+            missing = (
+                "there is no original text"
+                if self.quote == self.Quote.EMPTY
+                else "the original text isn't in the RFC"
+            )
+            reasons.append(f"it has under {self.FEW_WORDS} words and {missing}")
+        return reasons
+
+
+class ScreeningDecision(ScreeningResults):
+    """What the RPC decided about a submitted report, kept after it is gone.
+
+    Copies the results of the checks, so that the two can be compared. Holds none
+    of the report's text, and nothing that names the submitter: email_hash only
+    shows that two reports came from the same address. Append-only.
+    """
+
+    class Decision(models.TextChoices):
+        ACCEPTED = "accepted", "Accepted"
+        SPAM = "spam", "Spam"
+        DUPLICATE = "duplicate", "Duplicate"
+        OTHER = "other", "Other"
+
+    DELETE_REASONS = (Decision.SPAM, Decision.DUPLICATE, Decision.OTHER)
+
+    decision = models.CharField(max_length=16, choices=Decision.choices)
+    decided_at = models.DateTimeField(default=timezone.now)
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    # Copied, so the record still says who decided if the account is deleted.
+    decided_by_name = models.CharField(max_length=255, blank=True)
+    rfc_number = models.PositiveIntegerField()
+    submitted_at = models.DateTimeField(db_index=True)
+    # Whether the RPC saw the report as likely spam. Null if it wasn't screened.
+    likely_spam = models.BooleanField(null=True, blank=True)
+    email_domain = models.CharField(max_length=255, blank=True)
+    email_hash = models.CharField(max_length=64, blank=True)
+    country = models.CharField(max_length=2, blank=True)
+
+    class Meta:
+        ordering = ["-decided_at", "-id"]
+
+    def __str__(self):
+        return f"RFC {self.rfc_number}: {self.get_decision_display()}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValueError("Screening decisions are append-only.")
+        super().save(*args, **kwargs)
 
 
 class MailMessage(models.Model):

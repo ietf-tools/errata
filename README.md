@@ -15,6 +15,21 @@ dev ➜ /workspace (minimal) $ ./manage.py runserver 8808
 ```
 and browse to `http://localhost:8808`
 
+### Spam screening
+
+Submitted reports are checked for spam by a celery task (see `errata/screening.py`), and the ones that look like
+spam are listed apart from the rest for the RPC. One of the checks asks Jev (TypeSafe AI), a hosted classifier. It is
+sent only what the site would show publicly if the report were accepted, and never the submitter's name or email address.
+
+* `ERRATA_JEV_API_KEY` - the Jev API key. Unset means nothing is sent to Jev, and the other checks still run.
+
+`errata.tasks.screen_staged_errata_task` queues submitted reports that haven't been checked, 50 at a time unless given
+another `limit`. Run it by hand when screening is first deployed, and to fill any gap left by a failure. In the admin, add
+it as a periodic task that isn't enabled, then use the "Run selected tasks" action on it.
+
+The thresholds, and what they were chosen on, are in `errata/jev.py` and in the `Screening` model. Measure again on real
+reports before changing the pinned model or the wording of a question.
+
 ### Blob storage
 
 Dev uses [SeaweedFS](https://github.com/seaweedfs/seaweedfs) as an S3-compatible stand-in for production's R2.

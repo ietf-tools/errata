@@ -180,6 +180,15 @@ class StagedErrataFilterForm(forms.Form):
         label="Submitted On or Before",
         widget=forms.DateInput(attrs={"type": "date"}),
     )
+    screened = forms.ChoiceField(
+        required=False,
+        label="Screened As",
+        choices=[
+            ("", "All reports"),
+            ("likely_spam", "Likely spam"),
+            ("not_likely_spam", "Not likely spam"),
+        ],
+    )
 
     def clean(self):
         cleaned_data = super().clean()
