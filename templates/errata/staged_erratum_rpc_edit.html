@@ -5,7 +5,7 @@
 
 {% block content %}
 <div class="container mt-4">
-    <h1>Edit Staged Erratum for RFC{{ staged_erratum.rfc_number }}</h1>
+    <h1>Edit Staged Erratum for <a href="{{ erratum.rfc_number|rfc_info_url }}" rel="noopener" target="_blank">RFC{{ erratum.rfc_number }}</a></h1>
     <form method="post" class="mt-4">
         {% csrf_token %}
         {% bootstrap_form form %}
