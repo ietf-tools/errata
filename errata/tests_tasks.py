@@ -5,11 +5,23 @@ from unittest.mock import MagicMock, patch
 
 import requests
 from django.test import TestCase, override_settings
+from django.utils import timezone
 
-from errata.factories import ErratumFactory, MailMessageFactory, RfcMetadataFactory
-from errata.models import DirtyBits, MailMessage
+from errata.factories import (
+    ErratumFactory,
+    MailMessageFactory,
+    RfcMetadataFactory,
+    StagedErratumFactory,
+)
+from errata.models import (
+    DirtyBits,
+    MailMessage,
+    StagedErratum,
+    StagedErratumStatus,
+)
 from errata.tasks import (
     SendEmailError,
+    delete_expired_drafts_task,
     mail_monthly_report_task,
     send_mail_task,
     trigger_red_precompute_multiple_task,
@@ -62,6 +74,41 @@ class SendMailTaskTest(TestCase):
             with patch.object(MailMessage, "as_emailmessage", return_value=mock_email):
                 send_mail_task(msg.pk)
         self.assertFalse(MailMessage.objects.filter(pk=msg.pk).exists())
+
+
+class DeleteExpiredDraftsTaskTest(TestCase):
+    def make(self, days_old, **kwargs):
+        return StagedErratumFactory(
+            created_at=timezone.now() - datetime.timedelta(days=days_old), **kwargs
+        )
+
+    def assertLeft(self, *staged_errata):
+        self.assertCountEqual(StagedErratum.objects.all(), staged_errata)
+
+    @override_settings(DRAFT_EXPIRY_DAYS=30)
+    def test_deletes_only_old_drafts(self):
+        self.make(31)
+        recent = self.make(29)
+        submitted = self.make(31, entry_status=StagedErratumStatus.SUBMITTED)
+        with self.assertLogs("errata.tasks", level="INFO") as cm:
+            delete_expired_drafts_task()
+        self.assertLeft(recent, submitted)
+        self.assertIn("Deleted 1 drafts more than 30 days old", cm.output[0])
+
+    @override_settings(DRAFT_EXPIRY_DAYS=7)
+    def test_uses_the_setting(self):
+        self.make(8)
+        recent = self.make(6)
+        delete_expired_drafts_task()
+        self.assertLeft(recent)
+
+    def test_refuses_a_window_under_a_day(self):
+        draft = self.make(31)
+        for days in (0, -1):
+            with self.subTest(days=days), override_settings(DRAFT_EXPIRY_DAYS=days):
+                with self.assertLogs("errata.tasks", level="ERROR"):
+                    delete_expired_drafts_task()
+                self.assertLeft(draft)
 
 
 class UpdateRfcMetadataTaskTest(TestCase):

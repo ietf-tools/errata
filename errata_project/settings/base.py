@@ -283,6 +283,10 @@ DEFAULT_REQUESTS_TIMEOUT = 10
 # to it. See errata/jev.py for what is.
 JEV_API_KEY = os.environ.get("ERRATA_JEV_API_KEY", "")
 
+# How many days after it was started an erratum report that was never submitted is
+# deleted
+DRAFT_EXPIRY_DAYS = int(os.environ.get("ERRATA_DRAFT_EXPIRY_DAYS", "30"))
+
 BOOTSTRAP5 = {
     "css_url": "/static/css/bootstrap.min.css",
     "javascript_url": "/static/js/bootstrap.bundle.min.js",
