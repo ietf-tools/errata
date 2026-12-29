@@ -8,12 +8,20 @@ from celery import shared_task
 from celery.utils.log import get_task_logger
 from django.conf import settings
 from django.core.files.storage import storages
+from django.db import transaction
 from django.db.models import F
+from django.utils import timezone
 
 from utils.task_utils import RetryTask
 
 from . import screening
-from .models import DirtyBits, Erratum, MailMessage
+from .models import (
+    DirtyBits,
+    Erratum,
+    MailMessage,
+    StagedErratum,
+    StagedErratumStatus,
+)
 from .utils import errata_json, update_rfc_metadata
 
 logger = get_task_logger(__name__)
@@ -72,6 +80,32 @@ def screen_staged_errata_task(limit=50):
     for staged_erratum in unscreened:
         screening.queue_screening(staged_erratum)
     logger.info(f"Queued {len(unscreened)} staged errata for screening")
+
+
+@shared_task
+def delete_expired_drafts_task():
+    """Delete reports that were started long ago and never submitted
+
+    N.B. This task MUST be set up to run periodically.
+    Once a day is suggested.
+    """
+    days = settings.DRAFT_EXPIRY_DAYS
+    if days < 1:
+        # This would delete drafts that people are still working on.
+        logger.error(f"DRAFT_EXPIRY_DAYS is {days}, not deleting any drafts")
+        return
+    with transaction.atomic():
+        # Lock the drafts, so that one being submitted right now isn't deleted.
+        expired = list(
+            StagedErratum.objects.select_for_update()
+            .filter(
+                entry_status=StagedErratumStatus.INCOMPLETE,
+                created_at__lt=timezone.now() - datetime.timedelta(days=days),
+            )
+            .values_list("pk", flat=True)
+        )
+        StagedErratum.objects.filter(pk__in=expired).delete()
+    logger.info(f"Deleted {len(expired)} drafts more than {days} days old")
 
 
 @shared_task

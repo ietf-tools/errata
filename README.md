@@ -30,6 +30,14 @@ it as a periodic task that isn't enabled, then use the "Run selected tasks" acti
 The thresholds, and what they were chosen on, are in `errata/jev.py` and in the `Screening` model. Measure again on real
 reports before changing the pinned model or the wording of a question.
 
+### Unsubmitted reports
+
+`errata.tasks.delete_expired_drafts_task` deletes reports that were started but never submitted. In the admin, add it as a
+periodic task that runs once a day.
+
+* `ERRATA_DRAFT_EXPIRY_DAYS` - how many days after a report was started to delete it. The default is 30, and the least
+  is 1.
+
 ### Blob storage
 
 Dev uses [SeaweedFS](https://github.com/seaweedfs/seaweedfs) as an S3-compatible stand-in for production's R2.

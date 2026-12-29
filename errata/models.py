@@ -475,9 +475,9 @@ class StagedErratum(models.Model):
     Held as a separate table to make it less likely that
     unscreened errata leak through the UI or APIs.
 
-    Entry objects that aren't submitted for screening are expected
-    to be periodically cleaned by a scheduled task (such as daily
-    cleaning of such entries more than 7 days old).
+    Entry objects that aren't submitted for screening are deleted
+    by delete_expired_drafts_task once they are
+    settings.DRAFT_EXPIRY_DAYS old.
 
     """
 
