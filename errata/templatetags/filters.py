@@ -70,3 +70,33 @@ def txt_errata_verifying_party(erratum, rpc_classifying=False):
         return "RSAB"
     else:
         return "RFC-Editor"
+
+
+JEV_QUESTION_LABELS = {
+    "meaningful": "Jev: meaningful technical writing?",
+    "related": "Jev: correction is about the original text?",
+    "mistaken": "Jev: submitter mistook what the form is for?",
+}
+
+
+@register.filter
+def jev_answers(screening):
+    """Return (question, answer) pairs to show for a Screening, if Jev answered."""
+    if not screening:
+        return []
+    return [
+        (label, f"{screening.jev_answers[name]:.0%} likely")
+        for name, label in JEV_QUESTION_LABELS.items()
+        if name in screening.jev_answers
+    ]
+
+
+@register.filter
+def duration(seconds):
+    """Show a number of seconds to the nearest unit that suits it."""
+    if seconds is None:
+        return "Not known"
+    units = (("day", 86400), ("hour", 3600), ("minute", 60), ("second", 1))
+    unit, size = next((u for u in units if seconds >= u[1]), units[-1])
+    count = round(seconds / size)
+    return f"{count} {unit}{'' if count == 1 else 's'}"

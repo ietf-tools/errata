@@ -53,6 +53,12 @@ urlpatterns = [
         name="errata_staged_list",
     ),
     path(
+        "staged/likely-spam/",
+        views.staged_list,
+        {"likely_spam": True},
+        name="errata_likely_spam_list",
+    ),
+    path(
         "staged/bulk-delete/",
         views.staged_bulk_delete,
         name="errata_staged_bulk_delete",
@@ -96,6 +102,11 @@ urlpatterns = [
         "rpc/force-metadata-update/accepted/",
         views.rpc_force_metadata_update_accepted,
         name="errata_rpc_force_metadata_update_accepted",
+    ),
+    path(
+        "rpc/screening-statistics/",
+        views.rpc_screening_statistics,
+        name="errata_rpc_screening_statistics",
     ),
     path(
         "rpc/area-assignments/",

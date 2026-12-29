@@ -1,0 +1,28 @@
+{% load filters %}
+{% with screening=erratum.screening %}
+<div class="card-body border-bottom">
+    {% if screening.likely_spam %}
+        <p class="mb-2"><span class="badge bg-warning text-dark">Likely spam</span> because {{ screening.spam_reasons|join:", and " }}.</p>
+    {% endif %}
+    <details>
+        <summary>Spam checks</summary>
+        <dl class="row small mb-0 mt-2">
+            <dt class="col-sm-4">Original text:</dt>
+            <dd class="col-sm-8">{{ screening.get_quote_display|default:"Not checked" }}</dd>
+            {% if screening %}
+            <dt class="col-sm-4">Links outside the usual sites:</dt>
+            <dd class="col-sm-8">{{ screening.outside_links|join:", "|default:"None" }}</dd>
+            <dt class="col-sm-4">Time from starting to submitting:</dt>
+            <dd class="col-sm-8">{{ screening.seconds_on_form|duration }}</dd>
+            {% endif %}
+            {% for question, answer in screening|jev_answers %}
+            <dt class="col-sm-4">{{ question }}</dt>
+            <dd class="col-sm-8">{{ answer }}</dd>
+            {% empty %}
+            <dt class="col-sm-4">Jev:</dt>
+            <dd class="col-sm-8">Not checked{% if screening.jev_error %} ({{ screening.jev_error }}){% endif %}</dd>
+            {% endfor %}
+        </dl>
+    </details>
+</div>
+{% endwith %}

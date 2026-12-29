@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% load filters %}
+
+{% block title %}Screening Statistics{% endblock %}
+
+{% block content %}
+<div class="container mt-4">
+    <h2>Screening Statistics</h2>
+    <p><a href="{% url 'errata_user_info' %}">Back to User Info</a></p>
+
+    <h3 class="mt-4">Reports by month submitted</h3>
+    {% if months %}
+    <div class="table-responsive">
+        <table class="table table-striped">
+            <thead class="table-dark">
+                <tr>
+                    <th scope="col">Month</th>
+                    <th scope="col" class="text-end">Submitted</th>
+                    <th scope="col" class="text-end">Accepted</th>
+                    <th scope="col" class="text-end">Spam</th>
+                    <th scope="col" class="text-end">Duplicate</th>
+                    <th scope="col" class="text-end">Other</th>
+                    <th scope="col" class="text-end">Waiting</th>
+                    <th scope="col" class="text-end">Spam flagged</th>
+                    <th scope="col" class="text-end">Spam not flagged</th>
+                    <th scope="col" class="text-end">Accepted but flagged</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in months %}
+                <tr>
+                    <th scope="row">{{ row.month|date:"F Y" }}</th>
+                    <td class="text-end">{{ row.submitted }}</td>
+                    <td class="text-end">{{ row.accepted|default:0 }}</td>
+                    <td class="text-end">{{ row.spam|default:0 }}</td>
+                    <td class="text-end">{{ row.duplicate|default:0 }}</td>
+                    <td class="text-end">{{ row.other|default:0 }}</td>
+                    <td class="text-end">{{ row.waiting|default:0 }}</td>
+                    <td class="text-end">{{ row.spam_flagged|default:0 }}</td>
+                    <td class="text-end">{{ row.spam_missed|default:0 }}</td>
+                    <td class="text-end">{{ row.accepted_flagged|default:0 }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p class="text-muted">Other is a report deleted for another reason. The last three columns compare the RPC's decision with whether the report was marked as likely spam. Reports that weren't checked are left out of those. Reports dealt with before decisions were recorded aren't counted at all.</p>
+    {% else %}
+    <p>No reports have been submitted since decisions were first recorded.</p>
+    {% endif %}
+
+    <h3 class="mt-4">Where the spam appeared to come from</h3>
+    <div class="row">
+        {% for title, summary in summaries %}
+        <div class="col-lg-6">
+            <h4>{{ title }}</h4>
+            {% if summary.total %}
+            <dl>
+                <dt>Deleted as spam</dt>
+                <dd>{{ summary.total }}, from {{ summary.senders }} email address{{ summary.senders|pluralize:"es" }}, {{ summary.repeat_senders }} of which sent more than one</dd>
+                <dt>Countries, according to Cloudflare</dt>
+                <dd>{% for name, count in summary.countries %}{{ name }} ({{ count }}){% if not forloop.last %}, {% endif %}{% empty %}Not known{% endfor %}</dd>
+                <dt>Email domains</dt>
+                <dd>{% for name, count in summary.domains %}{{ name }} ({{ count }}){% if not forloop.last %}, {% endif %}{% empty %}None{% endfor %}</dd>
+                <dt>RFCs reported on</dt>
+                <dd>{% for number, count in summary.rfcs %}<a href="{{ number|rfc_info_url }}" rel="noopener" target="_blank">RFC{{ number }}</a> ({{ count }}){% if not forloop.last %}, {% endif %}{% endfor %}</dd>
+                <dt>Sites linked to</dt>
+                <dd>{% for name, count in summary.links %}{{ name }} ({{ count }}){% if not forloop.last %}, {% endif %}{% empty %}None{% endfor %}</dd>
+            </dl>
+            {% else %}
+            <p>No reports deleted as spam.</p>
+            {% endif %}
+        </div>
+        {% endfor %}
+    </div>
+</div>
+{% endblock %}
