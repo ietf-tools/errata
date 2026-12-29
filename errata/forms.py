@@ -102,6 +102,10 @@ class ErrataSearchForm(forms.Form):
         initial="table",
     )
 
+    def clean_wg_acronym(self):
+        # Acronyms are stored in lower case.
+        return self.cleaned_data["wg_acronym"].lower()
+
     def clean_date(self):
         pattern = r"^\d{4}(?:-\d{1,2}(?:-\d{1,2})?)?$"
         date_str = self.cleaned_data.get("date", "")
@@ -201,6 +205,10 @@ class StagedErrataFilterForm(forms.Form):
         return cleaned_data
 
 
+# For text quoted from an RFC, where the alignment of artwork and code matters.
+VERBATIM_ATTRS = {"class": "font-monospace"}
+
+
 class EditStagedErratumForm(forms.Form):
     submitter_name = forms.CharField(max_length=80, required=True, label="Your Name")
     submitter_email = forms.EmailField(
@@ -218,10 +226,14 @@ class EditStagedErratumForm(forms.Form):
         label="Section",
     )
     orig_text = forms.CharField(
-        widget=forms.Textarea(attrs={"rows": 4}), required=True, label="Original Text"
+        widget=forms.Textarea(attrs=VERBATIM_ATTRS | {"rows": 4}),
+        required=True,
+        label="Original Text",
     )
     corrected_text = forms.CharField(
-        widget=forms.Textarea(attrs={"rows": 4}), required=True, label="Corrected Text"
+        widget=forms.Textarea(attrs=VERBATIM_ATTRS | {"rows": 4}),
+        required=True,
+        label="Corrected Text",
     )
     notes = forms.CharField(
         widget=forms.Textarea(
@@ -271,6 +283,8 @@ class EditErratumForm(forms.ModelForm):
         )
         widgets = {
             "section": forms.TextInput(attrs={"placeholder": "Enter number or GLOBAL"}),
+            "orig_text": forms.Textarea(attrs=VERBATIM_ATTRS),
+            "corrected_text": forms.Textarea(attrs=VERBATIM_ATTRS),
         }
         help_texts = {
             "formats": "",

@@ -1086,10 +1086,12 @@ class SearchErrataTest(TestCase):
         self.assertNotIn(self.erratum2, result)
 
     def test_search_by_wg_acronym(self):
-        form = ErrataSearchForm(data={"wg_acronym": "wgone"})
-        result = search_errata(form)
-        self.assertIn(self.erratum1, result)
-        self.assertNotIn(self.erratum2, result)
+        for wg_acronym in ("wgone", "WGONE", "WgOne"):
+            with self.subTest(wg_acronym=wg_acronym):
+                form = ErrataSearchForm(data={"wg_acronym": wg_acronym})
+                result = search_errata(form)
+                self.assertIn(self.erratum1, result)
+                self.assertNotIn(self.erratum2, result)
 
     def test_search_no_filters_returns_all(self):
         form = ErrataSearchForm(data={})
@@ -1225,6 +1227,23 @@ class PublicViewTest(TestCase):
             reverse("errata_search"), {"rfc_number": self.rfc.rfc_number}
         )
         self.assertEqual(response.status_code, 200)
+
+    def test_search_form_shows_the_presentation_used(self):
+        for params, presentation, template in (
+            ({}, "records", "errata/list_detail.html"),
+            ({"presentation": ""}, "records", "errata/list_detail.html"),
+            ({"presentation": "records"}, "records", "errata/list_detail.html"),
+            ({"presentation": "table"}, "table", "errata/list.html"),
+        ):
+            with self.subTest(params=params):
+                response = self.client.get(
+                    reverse("errata_search"),
+                    {"rfc_number": self.rfc.rfc_number} | params,
+                )
+                self.assertTemplateUsed(response, template)
+                self.assertContains(
+                    response, f'<option value="{presentation}" selected>'
+                )
 
     def test_search_table_links_rfc_to_rfc_editor(self):
         response = self.client.get(
@@ -1392,7 +1411,9 @@ class PublicViewTest(TestCase):
         response = self.client.get(
             reverse("errata_new_preview", kwargs={"staged_erratum_id": self.staged.id})
         )
-        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response, f"Preview New Erratum for RFC{self.rfc.rfc_number}<"
+        )
 
     def test_new_preview_get_submitted_shows_success_template(self):
         submitted = StagedErratumFactory(
@@ -1423,6 +1444,7 @@ class PublicViewTest(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "errata/new_submission_success.html")
+        self.assertContains(response, f"New Erratum for RFC{self.rfc.rfc_number} ")
         self.staged.refresh_from_db()
         self.assertEqual(self.staged.entry_status, StagedErratumStatus.SUBMITTED)
         self.assertIsNotNone(self.staged.submitted_at)
@@ -1560,7 +1582,11 @@ class RpcViewTest(TestCase):
                 kwargs={"staged_erratum_id": self.staged.id},
             )
         )
-        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response,
+            f'<a href="https://www.rfc-editor.org/info/rfc{self.staged.rfc_number}" '
+            f'rel="noopener" target="_blank">RFC{self.staged.rfc_number}</a>',
+        )
 
     def test_staged_rpc_edit_post_valid_redirects_to_staged_list(self):
         self.client.force_login(self.rpc_user)

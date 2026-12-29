@@ -64,7 +64,12 @@ def user_info(request):
 
 @require_GET
 def search(request):
-    form = ErrataSearchForm(request.GET)
+    params = request.GET.copy()
+    if params and not params.get("presentation"):
+        # Links from other sites leave this out. Set it, so that the form shows the
+        # presentation that is used.
+        params["presentation"] = "records"
+    form = ErrataSearchForm(params)
     if form.is_bound and form.is_valid() and request.GET != {}:
         errata = search_errata(form)
         if form.cleaned_data.get("presentation") == "table":

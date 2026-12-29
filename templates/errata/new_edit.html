@@ -19,7 +19,7 @@
     {% if staged_erratum.rfc_metadata.obsoleted_by or staged_erratum.rfc_metadata.updated_by %}
         <p class="mb-4">Please verify that your erratum is still applicable given the above changes to this RFC.</p>
     {% endif %}
-    <p class="font-italic"><This erratum has not yet been submitted.</p>
+    <p class="font-italic">This erratum has not yet been submitted.</p>
     <form method="post" class="mt-4">
         {% csrf_token %}
         {% bootstrap_form form %}
