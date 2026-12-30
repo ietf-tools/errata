@@ -1647,6 +1647,17 @@ class RpcViewTest(TestCase):
         self.assertEqual(len(cm.output), 1)
         self.assertIn(f"Promoted staged erratum {staged_id}", cm.output[0])
 
+    def test_verifiers_are_shown_how_to_verify(self):
+        link = 'href="https://www.rfc-editor.org/series/errata/how-to-verify/"'
+        for user in (self.rpc_user, self.ops_verifier):
+            self.client.force_login(user)
+            for name in ("errata_user_info", "errata_reported_list"):
+                with self.subTest(user=user, name=name):
+                    self.assertContains(self.client.get(reverse(name)), link)
+        self.client.force_login(self.regular_user)
+        response = self.client.get(reverse("errata_user_info"))
+        self.assertNotContains(response, link)
+
     def test_reported_list_unauthenticated_returns_403(self):
         response = self.client.get(reverse("errata_reported_list"))
         self.assertEqual(response.status_code, 403)
