@@ -1449,7 +1449,7 @@ class PublicViewTest(TestCase):
         self.assertEqual(self.staged.entry_status, StagedErratumStatus.SUBMITTED)
         self.assertIsNotNone(self.staged.submitted_at)
 
-    def test_submitted_report_is_shown_to_its_reporter(self):
+    def test_report_is_shown_only_when_it_is_submitted(self):
         StagedErratum.objects.filter(pk=self.staged.pk).update(
             submitter_name="Sam Submitter",
             submitter_email="sam@example.com",
@@ -1460,16 +1460,24 @@ class PublicViewTest(TestCase):
         url = reverse(
             "errata_new_preview", kwargs={"staged_erratum_id": self.staged.id}
         )
-        submitted = self.client.post(url, {"submit_for_screening": "1"})
-        # The same page is there for as long as the report is being screened.
-        for response in (submitted, self.client.get(url)):
-            self.assertTemplateUsed(response, "errata/new_submission_success.html")
-            for text in ("Sam Submitter", "The new text", "Why it changed"):
-                self.assertContains(response, text)
-            self.assertContains(response, "The &lt;old&gt; text")
-            self.assertContains(response, f"{timezone.now():%Y-%m-%d}")
-            self.assertNotContains(response, "sam@example.com")
-            self.assertNotContains(response, "Submit for Screening")
+        shown = (
+            "Sam Submitter",
+            "The &lt;old&gt; text",
+            "The new text",
+            "Why it changed",
+        )
+        response = self.client.post(url, {"submit_for_screening": "1"})
+        for text in shown:
+            self.assertContains(response, text)
+        self.assertNotContains(response, "sam@example.com")
+        # Anyone could have the address, so coming back to it shows no content.
+        for response in (
+            self.client.get(url),
+            self.client.post(url, {"submit_for_screening": "1"}),
+        ):
+            self.assertContains(response, "successfully submitted")
+            for text in shown:
+                self.assertNotContains(response, text)
 
 
 class RpcViewTest(TestCase):
