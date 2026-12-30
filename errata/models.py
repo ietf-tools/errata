@@ -11,6 +11,8 @@ from django.contrib.postgres.fields import ArrayField
 from django.contrib.postgres.forms import SimpleArrayField
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models.signals import post_delete
+from django.dispatch import receiver
 from django.utils import timezone
 from simple_history.models import HistoricalRecords
 
@@ -96,9 +98,7 @@ class Erratum(models.Model):
         if not getattr(self, "_take_given_updated_at_value", False):
             self.updated_at = timezone.now()
         super().save(*args, **kwargs)
-        DirtyBits.objects.filter(slug=DirtyBits.Slugs.ERRATA_JSON).update(
-            dirty_time=datetime.datetime.now(datetime.UTC)
-        )
+        mark_errata_json_dirty()
         # Keeping this as proof_of_concept, but as the app is currently written,
         # updated_at will change on every save in production, so the extra calculation
         # here is unnecessary.
@@ -138,6 +138,12 @@ class Erratum(models.Model):
 
     class Meta:
         verbose_name_plural = "Errata"
+
+
+@receiver(post_delete, sender=Erratum)
+def refresh_errata_json_after_delete(sender, **kwargs):
+    # A signal, because the admin's "delete selected" doesn't call delete().
+    mark_errata_json_dirty()
 
 
 class Status(Name):
@@ -709,6 +715,12 @@ class MailMessage(models.Model):
             msg.content_subtype = "html"
 
         return msg
+
+
+def mark_errata_json_dirty():
+    DirtyBits.objects.filter(slug=DirtyBits.Slugs.ERRATA_JSON).update(
+        dirty_time=datetime.datetime.now(datetime.UTC)
+    )
 
 
 class DirtyBits(models.Model):

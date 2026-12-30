@@ -83,6 +83,27 @@ def send_new_erratum_notification(erratum, user):
         "errata/email/new_erratum_general.txt",
         {"erratum": erratum, "base_url": settings.BASE_URL},
     )
+    _send_to_report_recipients(erratum, user, subject, body)
+
+
+def send_erratum_deleted_notification(erratum, reason, duplicate_of, note, user):
+    """Tell those who heard that an erratum was reported that it was deleted"""
+    subject = f"[Errata Deleted] RFC{erratum.rfc_number} ({erratum.id})"
+    body = render_to_string(
+        "errata/email/erratum_deleted.txt",
+        {
+            "erratum": erratum,
+            "reason": reason,
+            "duplicate_of": duplicate_of,
+            "note": note,
+            "base_url": settings.BASE_URL,
+        },
+    )
+    _send_to_report_recipients(erratum, user, subject, body)
+
+
+def _send_to_report_recipients(erratum, user, subject, body):
+    """Send a message to everyone who is told that an erratum was reported"""
     to = []
     cc = []
     metadata = erratum.rfc_metadata

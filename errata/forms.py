@@ -6,7 +6,13 @@ from django import forms
 
 from errata_auth.utils import IETF_AREAS
 
-from .models import AreaAssignment, Erratum, GroupReplacement, RfcMetadata
+from .models import (
+    AreaAssignment,
+    Erratum,
+    GroupReplacement,
+    RfcMetadata,
+    ScreeningDecision,
+)
 
 
 class CaseInsensitiveChoiceField(forms.ChoiceField):
@@ -154,6 +160,42 @@ class DuplicateReportForm(forms.Form):
                 f"RFC {self.rfc_number} has no erratum with ID {erratum_id}."
             )
         return erratum
+
+
+class DeleteErratumForm(DuplicateReportForm):
+    reason = forms.ChoiceField(
+        choices=[(r.value, r.label) for r in ScreeningDecision.DELETE_REASONS],
+        widget=forms.RadioSelect,
+        label="Reason",
+    )
+    note = forms.CharField(
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 4}),
+        label="Note",
+        help_text="Included in the email. It isn't shown on the website.",
+    )
+    field_order = ["reason", "duplicate_of", "note"]
+
+    def __init__(self, *args, erratum, **kwargs):
+        self.erratum = erratum
+        super().__init__(*args, rfc_number=erratum.rfc_number, **kwargs)
+
+    def clean_duplicate_of(self):
+        duplicate_of = super().clean_duplicate_of()
+        if duplicate_of == self.erratum:
+            raise forms.ValidationError("An erratum can't be a duplicate of itself.")
+        return duplicate_of
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if (
+            cleaned_data.get("duplicate_of") is not None
+            and cleaned_data.get("reason") != ScreeningDecision.Decision.DUPLICATE
+        ):
+            self.add_error(
+                "duplicate_of", "Give an Errata ID only if this is a duplicate."
+            )
+        return cleaned_data
 
 
 # Confirm form to ensure user has read existing errata before proceeding
