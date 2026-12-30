@@ -1,6 +1,7 @@
 # Copyright The IETF Trust 2026, All Rights Reserved
 
 import datetime
+import http.client
 import io
 import json
 import urllib.error
@@ -133,6 +134,16 @@ class LocalChecksTest(SimpleTestCase):
         with patch("errata.screening.requests.get") as mock_get:
             mock_get.return_value.status_code = 404
             self.assertIsNone(screening.fetch_rfc_text(9999))
+            for code, error in (
+                (403, screening.CheckRefused),
+                (429, screening.CheckUnavailable),
+                (503, screening.CheckUnavailable),
+            ):
+                response = requests.Response()
+                response.status_code = code
+                mock_get.return_value = response
+                with self.subTest(code=code), self.assertRaises(error):
+                    screening.fetch_rfc_text(9999)
             mock_get.side_effect = requests.ConnectionError
             with self.assertRaises(screening.CheckUnavailable):
                 screening.fetch_rfc_text(9999)
@@ -247,12 +258,24 @@ class ScreenTest(TestCase):
         self.assertEqual((result.quote, result.jev_error), ("exact", ""))
         self.assertEqual(result.jev_answers, GOOD_ANSWERS)
 
+    def test_refused_rfc_text_is_not_retried(self):
+        self.fetch.side_effect = screening.CheckRefused("HTTP 403")
+        with self.assertLogs("errata.screening", level="ERROR") as cm:
+            result = self.screen()
+        self.assertIn("HTTP 403", cm.output[0])
+        # Shown as not checked, and found by screen_staged_errata_task
+        self.assertEqual(result.quote, "")
+        self.assertIn(self.report, screening.unscreened_errata())
+        self.assertEqual(result.jev_answers, GOOD_ANSWERS)
+
     def test_which_jev_failures_are_retried(self):
         for error, retried in (
             (http_error(429), True),
             (http_error(503), True),
             (urllib.error.URLError("down"), True),
             (TimeoutError(), True),
+            (http.client.IncompleteRead(b""), True),
+            (http.client.BadStatusLine(""), True),
             (http_error(401), False),
             (http_error(422), False),
             (ValueError(), False),
@@ -515,6 +538,16 @@ class StatisticsTest(TestCase):
         )
         screening.record_decision(report, decision, self.user)
         report.delete()
+
+    def test_waiting_report_without_a_submission_time(self):
+        report = submitted_report(rfc_metadata=self.rfc, submitted_at=None)
+        submitted_report(rfc_metadata=self.rfc)
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("errata_rpc_screening_statistics"))
+        self.assertEqual(response.status_code, 200)
+        (month,) = screening.monthly_statistics()
+        self.assertEqual(month["month"].month, report.created_at.month)
+        self.assertEqual(month["waiting"], 2)
 
     def test_statistics(self):
         self.decide("spam", 10, answers=SPAM_ANSWERS, submitter_email="a@one.test")
