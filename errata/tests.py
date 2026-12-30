@@ -1669,6 +1669,59 @@ class RpcViewTest(TestCase):
             f'href="https://www.rfc-editor.org/info/rfc{self.rfc.rfc_number}"',
         )
 
+    def _reported_ids(self, title, **params):
+        self.client.force_login(self.rpc_user)
+        response = self.client.get(reverse("errata_reported_list"), params)
+        for section in response.context["sections"]:
+            if section["title"] == title:
+                return [erratum.id for erratum in section["errata"]]
+
+    def test_reported_list_is_newest_first_with_each_rfc_together(self):
+        Erratum.objects.all().delete()
+        now = timezone.now()
+
+        def report(rfc, days_ago, erratum_type="technical"):
+            submitted_at = None
+            if days_ago is not None:
+                submitted_at = now - datetime.timedelta(days=days_ago)
+            return ErratumFactory(
+                rfc_metadata=rfc,
+                erratum_type=ErratumType.objects.get(slug=erratum_type),
+                submitted_at=submitted_at,
+            ).id
+
+        low, middle, high = [RfcMetadataFactory() for _ in range(3)]
+        undated = report(low, None)
+        middle_old = report(middle, 400)
+        high_older = report(high, 300)
+        low_only = report(low, 20)
+        middle_new = report(middle, 1)
+        high_newer = report(high, 10)
+        self.assertEqual(
+            self._reported_ids("Reported Technical"),
+            [middle_new, middle_old, high_newer, high_older, low_only, undated],
+        )
+        # An RFC's place depends only on what is shown in the same section.
+        editorial_low = report(low, 0, "editorial")
+        editorial_high = report(high, 5, "editorial")
+        self.assertEqual(
+            self._reported_ids("Reported Editorial"), [editorial_low, editorial_high]
+        )
+        self.assertEqual(self._reported_ids("Reported Technical")[0], middle_new)
+        self.assertEqual(
+            self._reported_ids("Reported Technical", within="30"),
+            [middle_new, high_newer, low_only],
+        )
+
+    def test_reported_list_names_the_rfc_beside_each_id(self):
+        self.client.force_login(self.rpc_user)
+        response = self.client.get(reverse("errata_reported_list"))
+        self.assertContains(
+            response,
+            f'Errata-ID: {self.erratum.id} in <a href="https://www.rfc-editor.org/'
+            f'info/rfc{self.rfc.rfc_number}"',
+        )
+
     def test_reported_list_shows_total(self):
         # setUp created one technical reported erratum; add two editorial.
         editorial = ErratumType.objects.get(slug="editorial")
@@ -1719,8 +1772,8 @@ class RpcViewTest(TestCase):
         self.client.force_login(self.rpc_user)
         response = self.client.get(reverse("errata_reported_list"))
         self.assertContains(response, "Total reported errata: 2")
-        self.assertContains(response, f"Errata-ID: {old.id}</h4>")
-        self.assertContains(response, f"Errata-ID: {self.erratum.id}</h4>")
+        self.assertContains(response, f"Errata-ID: {old.id} in <a")
+        self.assertContains(response, f"Errata-ID: {self.erratum.id} in <a")
 
     def test_reported_list_within_excludes_older_errata(self):
         old = ErratumFactory(
@@ -1730,8 +1783,8 @@ class RpcViewTest(TestCase):
         )
         self.client.force_login(self.rpc_user)
         response = self.client.get(reverse("errata_reported_list"), {"within": "30"})
-        self.assertNotContains(response, f"Errata-ID: {old.id}</h4>")
-        self.assertContains(response, f"Errata-ID: {self.erratum.id}</h4>")
+        self.assertNotContains(response, f"Errata-ID: {old.id} in <a")
+        self.assertContains(response, f"Errata-ID: {self.erratum.id} in <a")
         self.assertContains(response, "Showing 1 of 2 reported errata.")
         self.assertContains(response, "the 1 reported earlier")
 
@@ -1753,9 +1806,9 @@ class RpcViewTest(TestCase):
             )
             for other, erratum in errata.items():
                 if other <= window:
-                    self.assertContains(response, f"Errata-ID: {erratum.id}</h4>")
+                    self.assertContains(response, f"Errata-ID: {erratum.id} in <a")
                 else:
-                    self.assertNotContains(response, f"Errata-ID: {erratum.id}</h4>")
+                    self.assertNotContains(response, f"Errata-ID: {erratum.id} in <a")
 
     def test_reported_list_section_counts_reflect_filter(self):
         editorial = ErratumType.objects.get(slug="editorial")
@@ -1834,8 +1887,8 @@ class RpcViewTest(TestCase):
         response = self.client.get(reverse("errata_reported_list"))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Total reported errata: 1")
-        self.assertContains(response, f"Errata-ID: {self.erratum.id}</h4>")
-        self.assertNotContains(response, f"Errata-ID: {int_erratum.id}</h4>")
+        self.assertContains(response, f"Errata-ID: {self.erratum.id} in <a")
+        self.assertNotContains(response, f"Errata-ID: {int_erratum.id} in <a")
 
     def test_reported_list_within_counts_limited_to_verifier_scope(self):
         # Errata outside the verifier's scope count toward neither total.
@@ -1856,8 +1909,8 @@ class RpcViewTest(TestCase):
         group_ad = UserFactory(roles=[["ad", "iesg"], ["ad", "ops"], ["ad", "ntp"]])
         self.client.force_login(group_ad)
         response = self.client.get(reverse("errata_reported_list"))
-        self.assertContains(response, f"Errata-ID: {ntp_erratum.id}</h4>")
-        self.assertContains(response, f"Errata-ID: {self.erratum.id}</h4>")
+        self.assertContains(response, f"Errata-ID: {ntp_erratum.id} in <a")
+        self.assertContains(response, f"Errata-ID: {self.erratum.id} in <a")
 
     def test_reported_classify_verifier_in_scope_returns_200(self):
         self.client.force_login(self.ops_verifier)

@@ -74,7 +74,7 @@
                                     {% for erratum in rfc_group.list %}
                                         <div class="card mb-4">
                                             <div class="card-header bg-light text-dark">
-                                                <h4 class="mt-4">Errata-ID: {{ erratum.id }}</h4>
+                                                <h4 class="mt-4">Errata-ID: {{ erratum.id }} in <a href="{{ erratum.rfc_number|rfc_info_url }}" rel="noopener" target="_blank">RFC {{ erratum.rfc_number }}</a></h4>
                                                 <a href="{% url 'errata_reported_classify' erratum_id=erratum.id%}{{ within_query }}" class="btn btn-primary">Classify</a>
                                             </div>
                                             <div class="card-body">

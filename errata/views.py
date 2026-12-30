@@ -7,7 +7,7 @@ import re
 import urllib.parse
 
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, F, Max, Window
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -524,7 +524,17 @@ def reported_list(request):
     reported = with_rfc_has_verified(
         filter_reported_errata(all_reported, filter_form)
         .select_related("rfc_metadata__area_assignment")
-        .order_by("rfc_number")
+        # Newest first, but with each RFC's errata together: an RFC is placed by
+        # the newest of those in its section.
+        .annotate(
+            newest_for_rfc=Window(Max("submitted_at"), partition_by=F("rfc_number"))
+        )
+        .order_by(
+            F("newest_for_rfc").desc(nulls_last=True),
+            "rfc_number",
+            F("submitted_at").desc(nulls_last=True),
+            "-id",
+        )
     )
     sections = [
         {
