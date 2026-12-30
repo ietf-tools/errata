@@ -9,7 +9,14 @@
     <form method="post" class="mt-4">
         {% csrf_token %}
         {% bootstrap_form form %}
-        <button class="btn btn-primary" type="submit">Save</button>
+        {# Save comes first so that it's what pressing Enter in a field does. #}
+        <button class="btn btn-primary" type="submit" name="action" value="save">Save</button>
+        <button class="btn btn-primary" type="submit" name="action" value="add_reported">Add as Reported</button>
+        <a href="{{ queue_url }}" class="btn btn-info">Cancel</a>
+        <p class="mt-4 mb-2">Editorial reports can be classified now:</p>
+        <button class="btn btn-primary" type="submit" name="action" value="add_verified">Add and Mark Verified</button>
+        <button class="btn btn-primary" type="submit" name="action" value="add_rejected">Add and Mark Rejected</button>
+        <button class="btn btn-primary" type="submit" name="action" value="add_held_for_doc_update">Add and Mark Hold for Document Update</button>
     </form>
 </div>
 {% endblock %}
