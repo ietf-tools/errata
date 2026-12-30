@@ -1,0 +1,2 @@
+{# Skips choosing an RFC when report_rfc_number says which one the report is about. #}
+<a href="{% if report_rfc_number %}{% url 'errata_new_review_existing' rfc_number=report_rfc_number %}{% else %}{% url 'errata_new_entry_instructions' %}{% endif %}" class="btn btn-primary">Report New Erratum</a>

@@ -127,7 +127,7 @@
                         Edit / Reclassify this Erratum
                     </a>
                 {% endif %}
-                <a href="{% url 'errata_new_entry_instructions' %}" class="btn btn-primary">Report New Erratum</a>
+                {% include "errata/report_new_button.html" with report_rfc_number=erratum.rfc_number %}
                 <a href="{% url 'errata_search' %}" class="btn btn-secondary">
                     Back to Search
                 </a>
