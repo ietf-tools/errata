@@ -1449,6 +1449,36 @@ class PublicViewTest(TestCase):
         self.assertEqual(self.staged.entry_status, StagedErratumStatus.SUBMITTED)
         self.assertIsNotNone(self.staged.submitted_at)
 
+    def test_report_is_shown_only_when_it_is_submitted(self):
+        StagedErratum.objects.filter(pk=self.staged.pk).update(
+            submitter_name="Sam Submitter",
+            submitter_email="sam@example.com",
+            orig_text="The <old> text",
+            corrected_text="The new text",
+            notes="Why it changed",
+        )
+        url = reverse(
+            "errata_new_preview", kwargs={"staged_erratum_id": self.staged.id}
+        )
+        shown = (
+            "Sam Submitter",
+            "The &lt;old&gt; text",
+            "The new text",
+            "Why it changed",
+        )
+        response = self.client.post(url, {"submit_for_screening": "1"})
+        for text in shown:
+            self.assertContains(response, text)
+        self.assertNotContains(response, "sam@example.com")
+        # Anyone could have the address, so coming back to it shows no content.
+        for response in (
+            self.client.get(url),
+            self.client.post(url, {"submit_for_screening": "1"}),
+        ):
+            self.assertContains(response, "successfully submitted")
+            for text in shown:
+                self.assertNotContains(response, text)
+
 
 class RpcViewTest(TestCase):
     def setUp(self):

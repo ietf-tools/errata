@@ -201,10 +201,7 @@ def new_preview(request, staged_erratum_id):
         return render(
             request,
             "errata/new_submission_success.html",
-            dict(
-                rfc_number=staged_erratum.rfc_number,
-                staged_erratum_id=staged_erratum.id,
-            ),
+            dict(erratum=staged_erratum, show_report=False),
         )
     today = datetime.date.today()
     if request.method == "POST":
@@ -216,13 +213,12 @@ def new_preview(request, staged_erratum_id):
             staged_erratum.submitter_country = _submitter_country(request)
             staged_erratum.save()
             queue_screening(staged_erratum)
+            # Only this response shows the report. Anyone can be given the page's
+            # address, and nobody has screened the report yet.
             return render(
                 request,
                 "errata/new_submission_success.html",
-                dict(
-                    rfc_number=staged_erratum.rfc_number,
-                    staged_erratum_id=staged_erratum.id,
-                ),
+                dict(erratum=staged_erratum, show_report=True),
             )
     return render(
         request,
