@@ -8,6 +8,7 @@ checked.
 
 import datetime
 import hashlib
+import http.client
 import json
 import logging
 import re
@@ -18,7 +19,7 @@ import requests
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, Q
-from django.db.models.functions import TruncMonth
+from django.db.models.functions import Coalesce, TruncMonth
 from django.utils.crypto import salted_hmac
 
 from . import jev
@@ -59,6 +60,10 @@ class CheckUnavailable(Exception):
     """A check couldn't be made, but is worth trying again."""
 
 
+class CheckRefused(Exception):
+    """A check couldn't be made, and would fail the same way again."""
+
+
 def words(text):
     return re.findall(r"\w+", text.lower())
 
@@ -73,6 +78,11 @@ def fetch_rfc_text(rfc_number):
         )
         if response.status_code == 404:
             return None
+        if 400 <= response.status_code < 500 and response.status_code != 429:
+            raise CheckRefused(
+                f"asking for the text of RFC {rfc_number} got "
+                f"HTTP {response.status_code}"
+            )
         response.raise_for_status()
     except requests.RequestException as exc:
         raise CheckUnavailable(f"could not fetch the text of RFC {rfc_number}") from exc
@@ -138,7 +148,9 @@ def ask_jev(staged_erratum):
         return None, f"Jev answered HTTP {exc.code}", exc.code == 429 or exc.code >= 500
     except ValueError:
         return None, "Jev gave an answer that could not be read", False
-    except OSError:  # URLError and TimeoutError are both OSErrors
+    except (OSError, http.client.HTTPException):
+        # URLError and TimeoutError are both OSErrors. HTTPException is for an answer
+        # that was cut off or garbled.
         return None, "Jev could not be reached", True
 
 
@@ -215,6 +227,8 @@ def screen(staged_erratum_id):
             store(quote=find_quote(staged.orig_text, fetch_rfc_text(staged.rfc_number)))
         except CheckUnavailable as exc:
             unavailable.append(str(exc))
+        except CheckRefused as exc:
+            logger.error(f"Could not screen {staged_erratum_id}: {exc}")
 
     if settings.JEV_API_KEY and screening.classifier != jev.CLASSIFIER:
         answers, error, retry = ask_jev(staged)
@@ -328,7 +342,8 @@ def monthly_statistics():
     }
     waiting = (
         StagedErratum.objects.filter(entry_status=StagedErratumStatus.SUBMITTED)
-        .annotate(month=TruncMonth("submitted_at"))
+        # As in record_decision. One submitted in the admin may have no submitted_at.
+        .annotate(month=TruncMonth(Coalesce("submitted_at", "created_at")))
         .order_by()
         .values("month")
         .annotate(waiting=Count("pk"))
