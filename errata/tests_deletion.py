@@ -7,18 +7,30 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from errata import screening
 from errata.deletion import delete_erratum, get_deletion
 from errata.factories import (
     ErratumFactory,
     RfcMetadataFactory,
     RpcUserFactory,
+    StagedErratumFactory,
     UserFactory,
 )
 from errata.mail import (
+    send_erratum_classified_notification,
     send_erratum_deleted_notification,
     send_new_erratum_notification,
 )
-from errata.models import DirtyBits, Erratum, ErratumType, MailMessage, Status
+from errata.models import (
+    DirtyBits,
+    Erratum,
+    ErratumType,
+    MailMessage,
+    Screening,
+    ScreeningDecision,
+    StagedErratumStatus,
+    Status,
+)
 
 
 @patch("errata.mail.send_mail_task")
@@ -171,7 +183,7 @@ class DeletionTest(TestCase):
             with self.subTest(reason=reason, duplicate_of=duplicate_of):
                 erratum = ErratumFactory(rfc_metadata=rfc)
                 pk = erratum.pk
-                delete_erratum(erratum, reason, duplicate_of)
+                delete_erratum(erratum, reason, RpcUserFactory(), duplicate_of)
                 deletion = get_deletion(pk)
                 self.assertEqual(deletion.rfc_number, rfc.rfc_number)
                 self.assertEqual(deletion.reason, reason)
@@ -228,3 +240,82 @@ class DeletionTest(TestCase):
                     self.assertNotEqual(deleted.pk, reported.pk)
                     self.assertCountEqual(deleted.to, reported.to)
                     self.assertCountEqual(deleted.cc, reported.cc)
+
+    @patch("errata.mail.send_mail_task")
+    def test_goes_to_those_told_of_a_classification(self, mock_task):
+        user = RpcUserFactory()
+        rfc = RfcMetadataFactory(
+            stream="ietf",
+            author_emails="author@example.com",
+            group_list_email="list@example.com",
+        )
+        erratum = ErratumFactory(rfc_metadata=rfc)
+        erratum = Erratum.objects.get(pk=erratum.pk)
+        send_new_erratum_notification(erratum, user)
+        told = MailMessage.objects.latest("id")
+        told = {*told.to, *told.cc}
+        for slug, verifier_email in (
+            ("verified", "first@example.com"),
+            ("rejected", "second@example.com"),
+        ):
+            erratum.status = Status.objects.get(slug=slug)
+            erratum.verifier_email = verifier_email
+            erratum.save()
+            send_erratum_classified_notification(erratum, user)
+            message = MailMessage.objects.latest("id")
+            told |= {*message.to, *message.cc}
+        erratum.status = Status.objects.get(slug="reported")
+        erratum.verifier_email = ""
+        erratum.save()
+
+        send_erratum_deleted_notification(erratum, "other", None, "", user)
+        deleted = MailMessage.objects.latest("id")
+        self.assertLessEqual({"first@example.com", "second@example.com"}, told)
+        self.assertCountEqual([*deleted.to, *deleted.cc], told)
+
+
+class DeletedReportStatisticsTest(TestCase):
+    def setUp(self):
+        self.user = RpcUserFactory()
+        self.report = StagedErratumFactory(
+            entry_status=StagedErratumStatus.SUBMITTED, submitted_at=timezone.now()
+        )
+        Screening.objects.create(
+            staged_erratum=self.report, report_hash="x", quote="exact", word_count=9
+        )
+
+    def accept(self):
+        screening.record_decision(self.report, "accepted", self.user)
+        return ErratumFactory(
+            rfc_metadata=self.report.rfc_metadata,
+            rfc_number=self.report.rfc_number,
+            submitted_at=self.report.submitted_at,
+            submitter_email=self.report.submitter_email,
+        )
+
+    def counts(self):
+        self.report.delete()
+        (month,) = screening.monthly_statistics()
+        return {name: month[name] for name in ("submitted", "accepted", "spam")}
+
+    def test_report_counts_under_the_reason_its_erratum_was_deleted(self):
+        erratum = self.accept()
+        deleter = RpcUserFactory()
+        delete_erratum(erratum, "spam", deleter)
+        latest, first = ScreeningDecision.objects.order_by("-id")
+        self.assertEqual((first.decision, latest.decision), ("accepted", "spam"))
+        self.assertEqual(first.decided_by, self.user)
+        self.assertEqual(latest.decided_by, deleter)
+        self.assertEqual(latest.decided_by_name, deleter.name)
+        self.assertGreater(latest.decided_at, first.decided_at)
+        for field in ("word_count", "quote", "likely_spam", "email_hash"):
+            self.assertEqual(getattr(latest, field), getattr(first, field), field)
+        self.assertEqual(self.counts(), dict(submitted=1, accepted=0, spam=1))
+        self.assertEqual(screening.spam_summary()["total"], 1)
+
+    def test_other_errata_leave_the_acceptance_alone(self):
+        self.accept()
+        delete_erratum(ErratumFactory(submitted_at=timezone.now()), "spam", self.user)
+        delete_erratum(ErratumFactory(submitted_at=None), "spam", self.user)
+        self.assertEqual(ScreeningDecision.objects.count(), 1)
+        self.assertEqual(self.counts(), dict(submitted=1, accepted=1, spam=0))

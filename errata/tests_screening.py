@@ -521,7 +521,9 @@ class StatisticsTest(TestCase):
         self.decide("spam", 10, answers=SPAM_ANSWERS, submitter_email="a@one.test")
         self.decide("spam", 11, answers=SPAM_ANSWERS, submitter_email="A@one.test")
         self.decide("spam", 11, answers=GOOD_ANSWERS, submitter_email="b@two.test")
-        self.decide("accepted", 11, answers=SPAM_ANSWERS)
+        self.decide(
+            "accepted", 11, answers=SPAM_ANSWERS, submitter_email="c@three.test"
+        )
         self.decide("duplicate", 11, answers=GOOD_ANSWERS)
         submitted_report(
             submitted_at=datetime.datetime(2026, 12, 1, tzinfo=datetime.UTC)

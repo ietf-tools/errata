@@ -712,7 +712,7 @@ def rpc_delete_erratum(request, erratum_id: int):
                     Erratum.objects.select_for_update().filter(status_id="reported"),
                     id=erratum_id,
                 )
-                delete_erratum(locked, reason, duplicate_of)
+                delete_erratum(locked, reason, request.user, duplicate_of)
             logger.info(f"{request.user.name} deleted erratum {erratum_id} as {reason}")
             send_erratum_deleted_notification(
                 erratum, reason, duplicate_of, form.cleaned_data["note"], request.user

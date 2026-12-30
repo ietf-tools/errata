@@ -8,7 +8,10 @@ holds the reason, followed by the ID of the erratum it duplicated if there is on
 from dataclasses import dataclass
 from datetime import datetime
 
+from django.db import transaction
+
 from .models import Erratum, ScreeningDecision
+from .screening import replace_acceptance
 
 
 @dataclass(frozen=True)
@@ -21,11 +24,16 @@ class Deletion:
     duplicate_of_id: int | None
 
 
-def delete_erratum(erratum, reason, duplicate_of=None):
-    """Delete an erratum, keeping the reason in its history"""
+@transaction.atomic
+def delete_erratum(erratum, reason, user, duplicate_of=None):
+    """Delete an erratum, keeping the reason in its history
+
+    The screening statistics then count its report under that reason.
+    """
     erratum._change_reason = (
         f"{reason} {duplicate_of.pk}" if duplicate_of is not None else str(reason)
     )
+    replace_acceptance(erratum, reason, user)
     erratum.delete()
 
 
