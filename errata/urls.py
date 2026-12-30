@@ -94,6 +94,11 @@ urlpatterns = [
         name="errata_rpc_reclassify",
     ),
     path(
+        "rpc/delete/<int:erratum_id>",
+        views.rpc_delete_erratum,
+        name="errata_rpc_delete_erratum",
+    ),
+    path(
         "rpc/force-metadata-update/",
         views.rpc_force_metadata_update,
         name="errata_rpc_force_metadata_update",

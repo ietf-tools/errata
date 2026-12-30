@@ -19,6 +19,7 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, Q
 from django.db.models.functions import TruncMonth
+from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
 from . import jev
@@ -301,12 +302,50 @@ def record_decision(staged_erratum, decision, user):
     )
 
 
+def replace_acceptance(erratum, decision, user):
+    """Record a new decision about an accepted report whose erratum is being deleted.
+
+    Does nothing if the report was accepted before decisions were recorded.
+    """
+    accepted = _current_decisions().filter(
+        decision=ScreeningDecision.Decision.ACCEPTED,
+        rfc_number=erratum.rfc_number,
+        submitted_at=erratum.submitted_at,
+    )
+    new = accepted.first()
+    if new is None:
+        return None
+    # Saved as a new row, with the rest as it was when the report was accepted.
+    new.pk = None
+    new._state.adding = True
+    new.decision = decision
+    new.decided_at = timezone.now()
+    new.decided_by = user
+    new.decided_by_name = user.name
+    new.save()
+    return new
+
+
+def _current_decisions():
+    """Leave out acceptances that were replaced when the erratum was deleted."""
+    replacements = ScreeningDecision.objects.filter(
+        rfc_number=OuterRef("rfc_number"),
+        submitted_at=OuterRef("submitted_at"),
+        email_hash=OuterRef("email_hash"),
+        pk__gt=OuterRef("pk"),
+    )
+    return ScreeningDecision.objects.exclude(
+        Exists(replacements), decision=ScreeningDecision.Decision.ACCEPTED
+    )
+
+
 def monthly_statistics():
     """Return counts of reports by the month they were submitted, latest first."""
     Decision = ScreeningDecision.Decision
     months = {
         row["month"]: row
-        for row in ScreeningDecision.objects.annotate(month=TruncMonth("submitted_at"))
+        for row in _current_decisions()
+        .annotate(month=TruncMonth("submitted_at"))
         .order_by()
         .values("month")
         .annotate(

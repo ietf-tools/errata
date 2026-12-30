@@ -12,7 +12,7 @@ from errata.utils import counts_per_authority
 from errata_auth.models import User
 from errata_auth.utils import is_rpc
 
-from .models import MailMessage, RfcMetadata
+from .models import Erratum, MailMessage, RfcMetadata
 from .tasks import send_mail_task
 from .templatetags.filters import txt_errata_verifying_party
 
@@ -83,6 +83,38 @@ def send_new_erratum_notification(erratum, user):
         "errata/email/new_erratum_general.txt",
         {"erratum": erratum, "base_url": settings.BASE_URL},
     )
+    to, cc = _report_recipients(erratum)
+    _send(erratum, user, subject, body, to, cc)
+
+
+def send_erratum_deleted_notification(erratum, reason, duplicate_of, note, user):
+    """Tell those who heard about an erratum that it was deleted
+
+    That includes those told how it was classified, if it ever was.
+    """
+    subject = f"[Errata Deleted] RFC{erratum.rfc_number} ({erratum.id})"
+    body = render_to_string(
+        "errata/email/erratum_deleted.txt",
+        {
+            "erratum": erratum,
+            "reason": reason,
+            "duplicate_of": duplicate_of,
+            "note": note,
+            "base_url": settings.BASE_URL,
+        },
+    )
+    to, cc = _report_recipients(erratum)
+    classified = Erratum.history.filter(id=erratum.id).exclude(status_id="reported")
+    if classified.exists():
+        classified_to, classified_cc = _classification_recipients(erratum)
+        to = [*to, *classified_to]
+        cc = [*cc, *classified_cc, *classified.values_list("verifier_email", flat=True)]
+        cc = set(cc) - set(to)
+    _send(erratum, user, subject, body, to, cc)
+
+
+def _report_recipients(erratum):
+    """Return the to and cc addresses told that an erratum was reported"""
     to = []
     cc = []
     metadata = erratum.rfc_metadata
@@ -148,7 +180,11 @@ def send_new_erratum_notification(erratum, user):
                 cc.append(metadata.resolved_group_list_email)
     # Always CC the RFC Editor
     cc.append("rfc-editor@rfc-editor.org")
+    return to, cc
 
+
+def _send(erratum, user, subject, body, to, cc):
+    """Queue a message about an erratum, leaving out addresses that can't be used"""
     to_set = set(to)
     to_set.discard(None)
     to_set.discard("")
@@ -177,13 +213,43 @@ def send_new_erratum_notification(erratum, user):
         send_mail_task.delay(mail_message.pk)
 
 
+def send_duplicate_report_notification(staged_erratum, duplicate_of, user):
+    """Tell a reporter that their report was deleted as a duplicate
+
+    ``duplicate_of`` is the Erratum it duplicates, or None if the RPC didn't say.
+    The report is deleted by now, so the message includes a copy of it.
+    """
+    subject = f"[Errata Not Added: Duplicate] RFC{staged_erratum.rfc_number}"
+    body = render_to_string(
+        "errata/email/duplicate_report.txt",
+        {
+            "erratum": staged_erratum,
+            "duplicate_of": duplicate_of,
+            "base_url": settings.BASE_URL,
+        },
+    )
+    try:
+        mail_message = MailMessage.objects.create(
+            subject=subject,
+            body=body,
+            sender=user,
+            to=[staged_erratum.submitter_email],
+            cc=["rfc-editor@rfc-editor.org"],
+        )
+    except ValidationError:
+        logger.error(
+            f"Unable to construct message to send with subject {subject} "
+            f"- to: {staged_erratum.submitter_email}"
+        )
+        return
+    send_mail_task.delay(mail_message.pk)
+
+
 def send_erratum_classified_notification(erratum, user):
     subject = (
         f"[Errata {erratum.status.name}] "
         f"RFC{erratum.rfc_metadata.rfc_number} ({erratum.id})"
     )
-    metadata = erratum.rfc_metadata
-    stream = metadata.stream
     # The RFC Production Center is the verifying authority for editorial errata
     # it classifies itself. But when the RPC reclassifies on behalf of a named
     # other party (recorded as a verifier_email that isn't the acting user's),
@@ -203,22 +269,32 @@ def send_erratum_classified_notification(erratum, user):
             "verifying_party": verifying_party,
         },
     )
-    to = []
-    cc = []
+    to, cc = _classification_recipients(erratum)
     # CC the verifying party recorded on the erratum. This is usually the
     # classifying user, but when the RPC reclassifies on behalf of someone
     # else it is that other party, so trust the erratum rather than the user.
-    verifier_email = erratum.verifier_email
+    if not rpc_classifying_editorial:
+        cc.append(erratum.verifier_email)
+    _send(erratum, user, subject, body, to, cc)
+
+
+def _classification_recipients(erratum):
+    """Return the to and cc addresses told how an erratum was classified
+
+    The caller adds the verifier.
+    """
+    metadata = erratum.rfc_metadata
+    stream = metadata.stream
+    to = []
+    cc = []
     if erratum.erratum_type.slug == "technical":
         if stream == "legacy":
             to.append(erratum.submitter_email)
             to.extend(metadata.author_emails)
-            cc.append(verifier_email)
             cc.append("iesg@ietf.org")
         elif stream == "ietf":
             to.append(erratum.submitter_email)
             to.extend(metadata.author_emails)
-            cc.append(verifier_email)
             cc.append("iesg@ietf.org")
             if metadata.resolved_group_list_email:
                 cc.append(metadata.resolved_group_list_email)
@@ -226,13 +302,11 @@ def send_erratum_classified_notification(erratum, user):
         elif stream == "iab":
             to.append(erratum.submitter_email)
             to.extend(metadata.author_emails)
-            cc.append(verifier_email)
             cc.append("iab@iab.org")
             cc.append("chair@iab.org")
         elif stream == "irtf":
             to.append(erratum.submitter_email)
             to.extend(metadata.author_emails)
-            cc.append(verifier_email)
             cc.append("irsg@irtf.org")
             if metadata.resolved_group_list_email:
                 cc.append(metadata.resolved_group_list_email)
@@ -240,21 +314,17 @@ def send_erratum_classified_notification(erratum, user):
         elif stream == "ise":
             to.append(erratum.submitter_email)
             to.extend(metadata.author_emails)
-            cc.append(verifier_email)
             cc.append("rfc-ise@rfc-editor.org")
             cc.append(metadata.shepherd_email)
             cc.append("iana@iana.org")
         elif stream == "editorial":
             to.append(erratum.submitter_email)
             to.extend(metadata.author_emails)
-            cc.append(verifier_email)
             cc.append("rsab@rfc-editor.org")
             if metadata.resolved_group_list_email:
                 cc.append(metadata.resolved_group_list_email)
             cc.append("iana@iana.org")
     else:
-        if not rpc_classifying_editorial:
-            cc.append(verifier_email)
         if stream == "legacy":
             to.append(erratum.submitter_email)
             cc.extend(metadata.author_emails)
@@ -293,33 +363,7 @@ def send_erratum_classified_notification(erratum, user):
             cc.append("iana@iana.org")
     # Always CC the RFC Editor
     cc.append("rfc-editor@rfc-editor.org")
-
-    to_set = set(to)
-    to_set.discard(None)
-    to_set.discard("")
-    to = strip_garbage(list(to_set), erratum)
-
-    cc_set = set(cc)
-    cc_set.discard(None)
-    cc_set.discard("")
-    cc = strip_garbage(list(cc_set), erratum)
-
-    mail_message = None
-    try:
-        mail_message = MailMessage.objects.create(
-            subject=subject,
-            body=body,
-            sender=user,
-            to=to,
-            cc=cc,
-        )
-    except ValidationError:
-        logger.error(
-            f"Unable to construct message to send for erratum {erratum.pk} "
-            f"with subject {subject} - to: {to}, cc: {cc}"
-        )
-    if mail_message is not None:
-        send_mail_task.delay(mail_message.pk)
+    return to, cc
 
 
 def build_monthly_report(moment: datetime.datetime = None):

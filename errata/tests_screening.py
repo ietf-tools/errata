@@ -410,7 +410,8 @@ class ScreeningViewTest(TestCase):
         for name in ("errata_likely_spam_list", "errata_rpc_screening_statistics"):
             self.assertEqual(self.client.get(reverse(name)).status_code, 403)
 
-    def test_delete_records_the_reason(self):
+    @patch("errata.mail.send_mail_task")  # a duplicate's reporter is notified
+    def test_delete_records_the_reason(self, mock_send_mail):
         response = self.client.post(
             self.url("errata_staged_confirm_delete", self.spam),
             {"action": "delete", "reason": "duplicate"},
@@ -520,7 +521,9 @@ class StatisticsTest(TestCase):
         self.decide("spam", 10, answers=SPAM_ANSWERS, submitter_email="a@one.test")
         self.decide("spam", 11, answers=SPAM_ANSWERS, submitter_email="A@one.test")
         self.decide("spam", 11, answers=GOOD_ANSWERS, submitter_email="b@two.test")
-        self.decide("accepted", 11, answers=SPAM_ANSWERS)
+        self.decide(
+            "accepted", 11, answers=SPAM_ANSWERS, submitter_email="c@three.test"
+        )
         self.decide("duplicate", 11, answers=GOOD_ANSWERS)
         submitted_report(
             submitted_at=datetime.datetime(2026, 12, 1, tzinfo=datetime.UTC)

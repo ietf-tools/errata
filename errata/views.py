@@ -17,11 +17,14 @@ from django.views.decorators.http import require_GET
 from errata.utils_api import requires_api_token
 from errata_auth.utils import role_required
 
+from .deletion import delete_erratum, get_deletion
 from .forms import (
     REPORTED_WITHIN_CHOICES,
     AreaAssignmentForm,
     ChooseRfcForm,
     ConfirmExistingErrataReadForm,
+    DeleteErratumForm,
+    DuplicateReportForm,
     EditErratumForm,
     EditStagedErratumForm,
     ErrataSearchForm,
@@ -31,7 +34,12 @@ from .forms import (
     RfcNumberListForm,
     StagedErrataFilterForm,
 )
-from .mail import send_erratum_classified_notification, send_new_erratum_notification
+from .mail import (
+    send_duplicate_report_notification,
+    send_erratum_classified_notification,
+    send_erratum_deleted_notification,
+    send_new_erratum_notification,
+)
 from .models import (
     AreaAssignment,
     Erratum,
@@ -91,11 +99,22 @@ def search(request):
 
 @require_GET
 def detail(request, pk):
-    erratum = with_rfc_has_verified(
-        Erratum.objects.prefetch_related(
-            "rfc_metadata__area_assignment", "status", "erratum_type"
+    erratum = (
+        with_rfc_has_verified(
+            Erratum.objects.prefetch_related(
+                "rfc_metadata__area_assignment", "status", "erratum_type"
+            )
         )
-    ).get(pk=pk)
+        .filter(pk=pk)
+        .first()
+    )
+    if erratum is None:
+        deletion = get_deletion(pk)
+        if deletion is None:
+            raise Http404
+        return render(
+            request, "errata/deleted.html", dict(deletion=deletion), status=410
+        )
     return render(request, "errata/detail.html", dict(erratum=erratum))
 
 
@@ -353,10 +372,20 @@ def staged_bulk_delete(request):
 @role_required("rpc")
 def staged_confirm_delete(request, staged_erratum_id):
     staged_erratum = get_object_or_404(StagedErratum, id=staged_erratum_id)
+    duplicate_form = DuplicateReportForm(rfc_number=staged_erratum.rfc_number)
     if request.method == "POST":
         action = request.POST.get("action")
         reason = _delete_reason(request)
-        if action == "delete" and reason is not None:
+        is_duplicate = reason == ScreeningDecision.Decision.DUPLICATE
+        if is_duplicate:
+            duplicate_form = DuplicateReportForm(
+                request.POST, rfc_number=staged_erratum.rfc_number
+            )
+        if (
+            action == "delete"
+            and reason is not None
+            and (not is_duplicate or duplicate_form.is_valid())
+        ):
             with transaction.atomic():
                 staged_erratum = get_object_or_404(
                     StagedErratum.objects.select_for_update(), id=staged_erratum_id
@@ -365,6 +394,12 @@ def staged_confirm_delete(request, staged_erratum_id):
                 record_decision(staged_erratum, reason, request.user)
                 staged_erratum.delete()
             logger.info(f"Deleted staged erratum {staged_erratum_id} as {reason}")
+            if is_duplicate:
+                send_duplicate_report_notification(
+                    staged_erratum,
+                    duplicate_form.cleaned_data["duplicate_of"],
+                    request.user,
+                )
             return redirect(_staged_queue_url(likely_spam))
         else:
             pass
@@ -374,6 +409,7 @@ def staged_confirm_delete(request, staged_erratum_id):
         dict(
             erratum=staged_erratum,
             delete_reasons=ScreeningDecision.DELETE_REASONS,
+            duplicate_form=duplicate_form,
             queue_url=_staged_queue_url(staged_erratum.likely_spam),
         ),
     )
@@ -654,6 +690,39 @@ def rpc_reclassify(request, erratum_id: int):
     else:
         form = ReclassifyErratumForm(instance=erratum)
     return render(request, "errata/rpc_reclassify.html", dict(form=form))
+
+
+@role_required("rpc")
+def rpc_delete_erratum(request, erratum_id: int):
+    """Delete an erratum that should not have been moved to Reported"""
+    # A classified erratum has to be returned to Reported first.
+    reported = Erratum.objects.select_related("rfc_metadata", "erratum_type").filter(
+        status_id="reported"
+    )
+    erratum = get_object_or_404(reported, id=erratum_id)
+    if request.method == "POST":
+        form = DeleteErratumForm(request.POST, erratum=erratum)
+        if form.is_valid():
+            reason = form.cleaned_data["reason"]
+            duplicate_of = form.cleaned_data["duplicate_of"]
+            with transaction.atomic():
+                # Locked so that it is deleted, and its recipients told, only once.
+                # Kept apart from erratum, which still has its ID for the message.
+                locked = get_object_or_404(
+                    Erratum.objects.select_for_update().filter(status_id="reported"),
+                    id=erratum_id,
+                )
+                delete_erratum(locked, reason, request.user, duplicate_of)
+            logger.info(f"{request.user.name} deleted erratum {erratum_id} as {reason}")
+            send_erratum_deleted_notification(
+                erratum, reason, duplicate_of, form.cleaned_data["note"], request.user
+            )
+            return redirect("errata_detail", pk=erratum_id)
+    else:
+        form = DeleteErratumForm(erratum=erratum)
+    return render(
+        request, "errata/rpc_delete_erratum.html", dict(erratum=erratum, form=form)
+    )
 
 
 @role_required("rpc")

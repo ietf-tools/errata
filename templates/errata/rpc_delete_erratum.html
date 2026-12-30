@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% load django_bootstrap5 filters %}
+
+{% block title %}Delete Erratum {{ erratum.id }}{% endblock %}
+
+{% block content %}
+<div class="container mt-4">
+    <h1>Delete Erratum {{ erratum.id }}</h1>
+    <div class="card mb-4 border-primary">
+        <div class="card-header bg-primary text-light">
+            <h2 class="h4 mb-0">Erratum {{ erratum.id }} for RFC{{ erratum.rfc_number }}</h2>
+        </div>
+        {% include "errata/staged_erratum_card_body.html" %}
+        <hr>
+        <div class="card-body">
+            <p>This report is public. Its page will say that it was deleted, and why. Everyone who was told about the report is emailed. This cannot be undone.</p>
+            <form method="post" novalidate>
+                {% csrf_token %}
+                {% bootstrap_form form %}
+                <button type="submit" class="btn btn-warning">Delete and Notify</button>
+                <a href="{% url 'errata_detail' pk=erratum.id %}" class="btn btn-info">Cancel</a>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}

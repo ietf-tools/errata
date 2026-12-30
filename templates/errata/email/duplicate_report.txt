@@ -1,0 +1,31 @@
+{% autoescape off %}{% load filters %}Thank you for your errata report on RFC{{ erratum.rfc_number }},
+"{{ erratum.rfc_metadata.title }}"
+
+{% if duplicate_of %}It reports the same issue as an existing report, so we have not added it.
+You can follow the existing report at:
+{{ base_url }}{% url "errata_detail" pk=duplicate_of.pk %}
+{% else %}It reports the same issue as a report we already have, so we have not added it.
+{% endif %}
+If you think this is a mistake, please write to rfc-editor@rfc-editor.org.
+
+Your report is copied below for your records.
+
+--------------------------------------
+
+Reported by: {{ erratum.submitter_name }} <{{ erratum.submitter_email }}>
+Date Reported: {{ erratum.submitted_at|date:"Y-m-d" }}
+
+{{ erratum|txt_errata_section }}
+
+Original Text
+-------------
+{{ erratum.orig_text }}
+
+Corrected Text
+--------------
+{{ erratum.corrected_text }}
+
+Notes
+-----
+{{ erratum.notes }}
+{% endautoescape %}

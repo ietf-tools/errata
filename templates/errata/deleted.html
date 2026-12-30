@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% load filters %}
+
+{% block title %}Erratum {{ deletion.erratum_id }} was deleted{% endblock %}
+
+{% block content %}
+<div class="container mt-4">
+    <h1>Erratum {{ deletion.erratum_id }} was deleted</h1>
+    <p>This report on <a href="{{ deletion.rfc_number|rfc_info_url }}" rel="noopener" target="_blank">RFC {{ deletion.rfc_number }}</a> was deleted on {{ deletion.deleted_at|date:"Y-m-d" }}{% if deletion.reason == "spam" %} because it was spam{% elif deletion.duplicate_of_id %} because it is a duplicate of <a href="{% url 'errata_detail' pk=deletion.duplicate_of_id %}">erratum {{ deletion.duplicate_of_id }}</a>{% elif deletion.reason == "duplicate" %} because it is a duplicate of another report{% endif %}.</p>
+    <p>
+        <a href="{% url 'errata_rfc_detail' rfc_number=deletion.rfc_number %}" class="btn btn-primary">Other Errata for RFC {{ deletion.rfc_number }}</a>
+        <a href="{% url 'errata_search' %}" class="btn btn-secondary">Back to Search</a>
+    </p>
+</div>
+{% endblock %}

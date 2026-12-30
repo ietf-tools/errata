@@ -1,0 +1,30 @@
+{% autoescape off %}{% load filters %}Errata report {{ erratum.id }} for RFC{{ erratum.rfc_number }},
+"{{ erratum.rfc_metadata.title }}"
+has been deleted.{% if reason == "spam" %} It was spam.{% elif reason == "duplicate" and duplicate_of %} It is a duplicate of errata report {{ duplicate_of.id }}:
+{{ base_url }}{% url "errata_detail" pk=duplicate_of.pk %}{% elif reason == "duplicate" %} It is a duplicate of another report.{% endif %}
+{% if note %}
+Note from the RFC Production Center:
+{{ note }}
+{% endif %}{% if reason != "spam" %}
+The deleted report is copied below.
+
+--------------------------------------
+
+{% if erratum.erratum_type %}Type: {{ erratum.erratum_type.name }}
+{% endif %}Reported by: {{ erratum.submitter_name }} <{{ erratum.submitter_email }}>
+Date Reported: {{ erratum.submitted_at|date:"Y-m-d" }}
+
+{{ erratum|txt_errata_section }}
+
+Original Text
+-------------
+{{ erratum.orig_text }}
+
+Corrected Text
+--------------
+{{ erratum.corrected_text }}
+
+Notes
+-----
+{{ erratum.notes }}
+{% endif %}{% endautoescape %}
