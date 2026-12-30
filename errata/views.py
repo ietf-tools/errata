@@ -84,8 +84,22 @@ def search(request):
         errata = Erratum.objects.none()
         template = "errata/list.html"
         search_ran = False
+    # The RFC a new report would be about, if the search was for one we know
+    report_rfc_number = form.cleaned_data.get("rfc_number") if search_ran else None
+    if (
+        report_rfc_number is not None
+        and not RfcMetadata.objects.filter(rfc_number=report_rfc_number).exists()
+    ):
+        report_rfc_number = None
     return render(
-        request, template, dict(errata=errata, form=form, search_ran=search_ran)
+        request,
+        template,
+        dict(
+            errata=errata,
+            form=form,
+            search_ran=search_ran,
+            report_rfc_number=report_rfc_number,
+        ),
     )
 
 
@@ -124,9 +138,12 @@ def new_review_existing(request, rfc_number: int):
         )
     search_form = ErrataSearchForm(dict(rfc_number=rfc_number))
     errata = search_errata(search_form)
+    has_errata = errata.exists()
     if request.method == "POST":
         confirm_form = ConfirmExistingErrataReadForm(request.POST)
-        if confirm_form.is_valid():
+        # With no errata there is nothing to confirm having read. If some were added
+        # after the page was shown, it is shown again with them.
+        if not has_errata or confirm_form.is_valid():
             staged_erratum = StagedErratum.objects.create(
                 rfc_number=rfc_number, rfc_metadata_id=rfc_number
             )
@@ -136,7 +153,13 @@ def new_review_existing(request, rfc_number: int):
     return render(
         request,
         "errata/review_existing.html",
-        dict(errata=errata, rfc_number=rfc_number, form=confirm_form, search_ran=True),
+        dict(
+            errata=errata,
+            has_errata=has_errata,
+            rfc_number=rfc_number,
+            form=confirm_form,
+            search_ran=True,
+        ),
     )
 
 

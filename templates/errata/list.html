@@ -63,6 +63,6 @@
     {% empty %}
         {% if search_ran %}<p class="alert alert-info">No matching errata found.</p>{% endif %}
     {% endfor %}
-    {% if search_ran %}<a href="{% url 'errata_new_entry_instructions' %}" class="btn btn-primary">Report New Erratum</a>{% endif %}
+    {% if search_ran %}{% include "errata/report_new_button.html" %}{% endif %}
 </div>
 {% endblock %}

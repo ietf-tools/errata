@@ -25,6 +25,6 @@
     <button class="btn btn-primary" type="submit">Submit</button>
 </form>
 {% include "errata/list_detail_table.html" %}
-{% if search_ran %}<a href="{% url 'errata_new_entry_instructions' %}" class="btn btn-primary">Report New Erratum</a>{% endif %}
+{% if search_ran %}{% include "errata/report_new_button.html" %}{% endif %}
 </div>
 {% endblock %}

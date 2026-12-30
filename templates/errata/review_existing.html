@@ -12,10 +12,20 @@
         </div>
     {% else %}
         <h1>Review Existing Errata for RFC{{ rfc_number }}</h1>
-        {% include "errata/list_detail_table.html" %}
+        {% if has_errata %}
+            <p><b>Note:</b> To report an error in an existing erratum, please contact the <a href="mailto:rfc-editor@rfc-editor.org">RFC Editor</a>.</p>
+        {% endif %}
+        {% if rfc_number < 8650 %}
+            <p>The HTML files for RFCs 1 through 8649 were generated from the text file using rfc2html; errors may be reported at the <a href="https://github.com/ietf-tools/rfc2html">rfc2html repository</a> or <a href="mailto:rfc-editor@rfc-editor.org">RFC Editor</a>.</p>
+        {% endif %}
+        {% if has_errata %}
+            {% include "errata/list_detail_table.html" %}
+        {% else %}
+            <p class="alert alert-info">No errata are listed for RFC{{ rfc_number }}.</p>
+        {% endif %}
         <form id="confirm-existing-errata-read-form" method="post" class="mt-4">
             {% csrf_token %}
-            {% bootstrap_form form %}
+            {% if has_errata %}{% bootstrap_form form %}{% endif %}
             <button class="btn btn-primary" type="submit">Enter new Erratum for RFC{{ rfc_number }}</button>
         </form>
     {% endif %}
