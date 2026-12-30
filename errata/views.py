@@ -201,10 +201,7 @@ def new_preview(request, staged_erratum_id):
         return render(
             request,
             "errata/new_submission_success.html",
-            dict(
-                rfc_number=staged_erratum.rfc_number,
-                staged_erratum_id=staged_erratum.id,
-            ),
+            dict(erratum=staged_erratum),
         )
     today = datetime.date.today()
     if request.method == "POST":
@@ -219,10 +216,7 @@ def new_preview(request, staged_erratum_id):
             return render(
                 request,
                 "errata/new_submission_success.html",
-                dict(
-                    rfc_number=staged_erratum.rfc_number,
-                    staged_erratum_id=staged_erratum.id,
-                ),
+                dict(erratum=staged_erratum),
             )
     return render(
         request,

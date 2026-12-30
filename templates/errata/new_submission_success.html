@@ -5,7 +5,14 @@
 
 {% block content %}
 <div class="container mt-4">
-    <h1>New Erratum for RFC{{ rfc_number }} successfully submitted</h1>
+    <h1>New Erratum for RFC{{ erratum.rfc_number }} successfully submitted</h1>
     <p>Your report has been successfully submitted for spam screening by the RFC Production Center staff. After that is complete (which may take up to 2 business days), it will appear in errata search results and you will receive an email. At that point, the errata verification process will begin.</p>
+    <p>Until screening is complete, you can come back to this page's address to see your report.</p>
+    <div class="card mb-4">
+        <div class="card-header bg-light text-dark">
+            <h2 class="h4 mb-0">Your report</h2>
+        </div>
+        {% include "errata/staged_erratum_card_body.html" %}
+    </div>
 </div>
 {% endblock %}
