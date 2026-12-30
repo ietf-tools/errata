@@ -41,7 +41,7 @@
             <form method="POST">
                 {% csrf_token %}
                 <input type="hidden" name="uuid" value="{{ erratum.id }}">
-                <button type="submit" class="btn btn-primary" name="action" value="edit">Edit</button>
+                <button type="submit" class="btn btn-primary" name="action" value="edit">Edit or Classify</button>
                 <button type="submit" class="btn btn-primary" name="action" value="post_editorial">Add to Unverified as Editorial</button>
                 <button type="submit" class="btn btn-primary" name="action" value="post_technical">Add to Unverified as Technical</button>
                 <button type="submit" class="btn btn-warning" name="action" value="delete">Delete</button>

@@ -262,6 +262,52 @@ class EditStagedErratumForm(forms.Form):
             )
 
 
+class RpcStagedErratumForm(EditStagedErratumForm):
+    """EditStagedErratumForm plus the type to use if the report is being accepted.
+
+    The action decides whether a type is needed: a plain "save" leaves the report
+    staged, where it has no type.
+    """
+
+    SAVE = "save"
+    ADD_REPORTED = "add_reported"
+    # Actions that also classify the report, and the status each one gives it.
+    CLASSIFY_ACTIONS = {
+        "add_verified": "verified",
+        "add_rejected": "rejected",
+        "add_held_for_doc_update": "held_for_doc_update",
+    }
+    ACTIONS = [SAVE, ADD_REPORTED, *CLASSIFY_ACTIONS]
+
+    erratum_type = forms.ChoiceField(
+        choices=[("editorial", "Editorial"), ("technical", "Technical")],
+        widget=forms.RadioSelect,
+        required=False,
+        label="Type",
+        help_text="Needed to add the report. Save doesn't keep it.",
+    )
+
+    def __init__(self, *args, action=SAVE, **kwargs):
+        self.action = action
+        super().__init__(*args, **kwargs)
+        self.fields["submitter_name"].label = "Submitter Name"
+        self.fields["submitter_email"].label = "Submitter Email"
+
+    def clean(self):
+        super().clean()
+        if self.action == self.SAVE or "erratum_type" in self.errors:
+            return
+        erratum_type = self.cleaned_data.get("erratum_type")
+        if not erratum_type:
+            self.add_error("erratum_type", "Choose a type to add the report.")
+        elif self.action in self.CLASSIFY_ACTIONS and erratum_type != "editorial":
+            self.add_error(
+                "erratum_type",
+                "Only editorial reports can be classified here. Add this one as "
+                "Reported.",
+            )
+
+
 class EditErratumForm(forms.ModelForm):
     formats = forms.MultipleChoiceField(
         choices=[("HTML", "HTML"), ("PDF", "PDF"), ("TXT", "TXT")],

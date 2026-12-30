@@ -6,6 +6,7 @@ import logging
 import re
 import urllib.parse
 
+from django.core.exceptions import BadRequest
 from django.db import transaction
 from django.db.models import Count
 from django.http import Http404, JsonResponse
@@ -29,6 +30,7 @@ from .forms import (
     ReclassifyErratumForm,
     ReportedErrataFilterForm,
     RfcNumberListForm,
+    RpcStagedErratumForm,
     StagedErrataFilterForm,
 )
 from .mail import send_erratum_classified_notification, send_new_erratum_notification
@@ -379,31 +381,73 @@ def staged_confirm_delete(request, staged_erratum_id):
     )
 
 
+def _accept_staged_erratum(staged_erratum, erratum_type, user):
+    """Replace a staged report with a Reported erratum. Call within a transaction."""
+    erratum = Erratum.objects.create(
+        rfc_number=staged_erratum.rfc_number,
+        rfc_metadata_id=staged_erratum.rfc_number,
+        status=Status.objects.get(slug="reported"),
+        erratum_type=erratum_type,
+        section=staged_erratum.section,
+        orig_text=staged_erratum.orig_text,
+        corrected_text=staged_erratum.corrected_text,
+        submitter_name=staged_erratum.submitter_name,
+        submitter_email=staged_erratum.submitter_email,
+        notes=staged_erratum.notes,
+        submitted_at=staged_erratum.submitted_at,
+        # created_at gets default of now
+        # updated_at is an AutoDateTimeField
+        formats=staged_erratum.formats,
+    )
+    record_decision(staged_erratum, ScreeningDecision.Decision.ACCEPTED, user)
+    staged_erratum.delete()
+    return erratum
+
+
 @role_required("rpc")
 def staged_rpc_edit(request, staged_erratum_id):
+    """Edit a staged report, and optionally accept and classify it in the same step."""
     staged_erratum = get_object_or_404(StagedErratum, id=staged_erratum_id)
+    queue_url = _staged_queue_url(staged_erratum.likely_spam)
     if request.method == "POST":
-        form = EditStagedErratumForm(
-            rfc_number=staged_erratum.rfc_number, data=request.POST
+        action = request.POST.get("action", RpcStagedErratumForm.SAVE)
+        if action not in RpcStagedErratumForm.ACTIONS:
+            raise BadRequest("Unknown action")
+        form = RpcStagedErratumForm(
+            rfc_number=staged_erratum.rfc_number, data=request.POST, action=action
         )
         if form.is_valid():
-            staged_erratum.submitter_name = form.cleaned_data["submitter_name"]
-            staged_erratum.submitter_email = form.cleaned_data["submitter_email"]
-            if staged_erratum.rfc_number >= 8650:  # Start of the v3 RFCs
-                staged_erratum.formats = form.cleaned_data["formats"]
+            edits = {
+                name: form.cleaned_data[name]
+                for name in (
+                    "submitter_name",
+                    "submitter_email",
+                    "section",
+                    "orig_text",
+                    "corrected_text",
+                    "notes",
+                )
+            }
+            # Reports on RFCs before the v3 ones have no formats field
+            edits["formats"] = form.cleaned_data.get("formats", ["TXT"])
+            if action == RpcStagedErratumForm.SAVE:
+                for name, value in edits.items():
+                    setattr(staged_erratum, name, value)
+                staged_erratum.save()
+                queue_screening(staged_erratum)
             else:
-                staged_erratum.formats = [
-                    "TXT",
-                ]
-            staged_erratum.section = form.cleaned_data["section"]
-            staged_erratum.orig_text = form.cleaned_data["orig_text"]
-            staged_erratum.corrected_text = form.cleaned_data["corrected_text"]
-            staged_erratum.notes = form.cleaned_data["notes"]
-            staged_erratum.save()
-            queue_screening(staged_erratum)
-            return redirect("errata_staged_list")
+                _add_edited_staged_erratum(
+                    staged_erratum_id,
+                    get_object_or_404(
+                        ErratumType, slug=form.cleaned_data["erratum_type"]
+                    ),
+                    edits,
+                    RpcStagedErratumForm.CLASSIFY_ACTIONS.get(action),
+                    request.user,
+                )
+            return redirect(queue_url)
     else:
-        form = EditStagedErratumForm(
+        form = RpcStagedErratumForm(
             rfc_number=staged_erratum.rfc_number,
             initial=dict(
                 submitter_name=staged_erratum.submitter_name,
@@ -418,8 +462,43 @@ def staged_rpc_edit(request, staged_erratum_id):
     return render(
         request,
         "errata/staged_erratum_rpc_edit.html",
-        dict(erratum=staged_erratum, form=form),
+        dict(erratum=staged_erratum, form=form, queue_url=queue_url),
     )
+
+
+def _add_edited_staged_erratum(staged_erratum_id, erratum_type, edits, status, user):
+    """Accept a staged report with the RPC's edits, classifying it if given a status
+
+    The erratum is created as it was staged and then changed, so that its history
+    shows what the RPC did.
+    """
+    with transaction.atomic():
+        staged_erratum = get_object_or_404(
+            StagedErratum.objects.select_for_update(),
+            id=staged_erratum_id,
+            entry_status=StagedErratumStatus.SUBMITTED,
+        )
+        erratum = _accept_staged_erratum(staged_erratum, erratum_type, user)
+        changed = any(getattr(erratum, name) != edits[name] for name in edits)
+        for name, value in edits.items():
+            setattr(erratum, name, value)
+        if status is not None:
+            erratum.status = Status.objects.get(slug=status)
+            erratum.verifier_name = user.name
+            erratum.verifier_email = user.email
+            erratum.verified_at = datetime.datetime.now(datetime.UTC)
+        if changed or status is not None:
+            erratum.save()
+    logger.info(
+        f"Promoted staged erratum {staged_erratum_id} to Erratum {erratum.pk} "
+        f"as {erratum.status_id}"
+    )
+    if status is None:
+        send_new_erratum_notification(erratum, user)
+    else:
+        # This goes to everyone the new erratum notification would, and that one
+        # asks them to discuss a decision that has now been made.
+        send_erratum_classified_notification(erratum, user)
 
 
 @role_required("rpc")
@@ -429,32 +508,14 @@ def staged_rpc_add_to_unverified(request, staged_erratum_id, erratum_type):
     if request.method == "POST":
         action = request.POST.get("action", "")
         if action == "confirm":
-            reported = Status.objects.get(slug="reported")
             with transaction.atomic():
                 staged_erratum = get_object_or_404(
                     StagedErratum.objects.select_for_update(), id=staged_erratum_id
                 )
                 likely_spam = staged_erratum.likely_spam
-                erratum = Erratum.objects.create(
-                    rfc_number=staged_erratum.rfc_number,
-                    rfc_metadata_id=staged_erratum.rfc_number,
-                    status=reported,
-                    erratum_type=erratum_type,
-                    section=staged_erratum.section,
-                    orig_text=staged_erratum.orig_text,
-                    corrected_text=staged_erratum.corrected_text,
-                    submitter_name=staged_erratum.submitter_name,
-                    submitter_email=staged_erratum.submitter_email,
-                    notes=staged_erratum.notes,
-                    submitted_at=staged_erratum.submitted_at,
-                    # created_at gets default of now
-                    # updated_at is an AutoDateTimeField
-                    formats=staged_erratum.formats,
+                erratum = _accept_staged_erratum(
+                    staged_erratum, erratum_type, request.user
                 )
-                record_decision(
-                    staged_erratum, ScreeningDecision.Decision.ACCEPTED, request.user
-                )
-                staged_erratum.delete()
             logger.info(
                 f"Promoted staged erratum {staged_erratum_id} to Erratum {erratum.pk}"
             )
