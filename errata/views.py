@@ -31,7 +31,11 @@ from .forms import (
     RfcNumberListForm,
     StagedErrataFilterForm,
 )
-from .mail import send_erratum_classified_notification, send_new_erratum_notification
+from .mail import (
+    send_erratum_classified_notification,
+    send_erratum_returned_notification,
+    send_new_erratum_notification,
+)
 from .models import (
     AreaAssignment,
     Erratum,
@@ -629,6 +633,20 @@ def rpc_reclassify(request, erratum_id: int):
             if action == "save":
                 form.save()
                 return redirect("errata_rpc_reclassify", erratum_id=erratum.id)
+            elif action == "mark_reported":
+                old_status = erratum.status
+                old_verifier_email = erratum.verifier_email
+                erratum = form.save(commit=False)
+                erratum.status_id = "reported"
+                # Nobody has verified it now. The history keeps who had.
+                erratum.verifier_name = None
+                erratum.verifier_email = None
+                erratum.verified_at = None
+                erratum.save()
+                send_erratum_returned_notification(
+                    erratum, request.user, old_status, old_verifier_email
+                )
+                return redirect("errata_detail", pk=erratum.id)
             elif action.startswith("mark_") and action[5:] in (
                 "verified",
                 "rejected",

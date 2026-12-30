@@ -1,6 +1,10 @@
-{% autoescape off %}{% load filters %}The following errata report has been {{ erratum.status.name.lower }} for RFC{{erratum.rfc_metadata.rfc_number}},
+{% autoescape off %}{% load filters %}{% if returned_from %}The following errata report for RFC{{erratum.rfc_metadata.rfc_number}},
 "{{erratum.rfc_metadata.title}}"
-
+has been returned to {{ erratum.status.name }}. Its status was {{ returned_from.name }}.
+It will be reviewed again.
+{% else %}The following errata report has been {{ erratum.status.name.lower }} for RFC{{erratum.rfc_metadata.rfc_number}},
+"{{erratum.rfc_metadata.title}}"
+{% endif %}
 --------------------------------------
 You may review the report below and at:
 {{ base_url }}{% url "errata_detail" pk=erratum.pk %}
@@ -11,8 +15,8 @@ Status: {{ erratum.status.name }}
 {% if erratum.erratum_type %}Type: {{erratum.erratum_type.name}}
 {% endif %}Reported by: {{ erratum.submitter_name }} <{{ erratum.submitter_email }}>
 Date Reported: {{ erratum.submitted_at }}
-{% if erratum.status.slug == "held_for_doc_update" %}Held{% else %}{{ erratum.status.name }}{% endif %} by: {{ erratum.verifier_name }} ({{ verifying_party }})
-
+{% if not returned_from %}{% if erratum.status.slug == "held_for_doc_update" %}Held{% else %}{{ erratum.status.name }}{% endif %} by: {{ erratum.verifier_name }} ({{ verifying_party }})
+{% endif %}
 {{ erratum|txt_errata_section }}
 
 Original Text

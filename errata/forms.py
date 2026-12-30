@@ -317,8 +317,9 @@ class ReclassifyErratumForm(EditErratumForm):
     """EditErratumForm plus a record of who the reclassification is on behalf of.
 
     The RPC can reclassify on behalf of themselves or name another verifying
-    party. The verifier name/email are only consulted when a status-changing
-    action is taken; a plain "save" leaves the existing verifier untouched.
+    party. The verifier name/email are only consulted when the erratum is given a
+    new classification; a plain "save" leaves the existing verifier untouched, and
+    returning the erratum to Reported clears it.
     """
 
     ON_BEHALF_OF_MYSELF = "myself"
@@ -359,10 +360,13 @@ class ReclassifyErratumForm(EditErratumForm):
         cleaned_data = super().clean()
         # The verifying party is only recorded when the status changes. A plain
         # "save" leaves the existing verifier untouched, so don't make the RPC
-        # name someone just to save edits.
-        changing_status = self.action.startswith("mark_")
+        # name someone just to save edits. Returning an erratum to Reported
+        # clears the verifier, so that doesn't need one either.
+        recording_verifier = (
+            self.action.startswith("mark_") and self.action != "mark_reported"
+        )
         if (
-            changing_status
+            recording_verifier
             and cleaned_data.get("on_behalf_of") == self.ON_BEHALF_OF_OTHER
         ):
             if not cleaned_data.get("verifier_name"):

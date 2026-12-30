@@ -2303,6 +2303,88 @@ class RpcViewTest(TestCase):
         self.assertEqual(erratum.section, "2")
         mock_notify.assert_not_called()
 
+    @patch("errata.mail.send_mail_task")
+    def test_rpc_return_to_reported_clears_verifier_and_notifies(self, mock_send_mail):
+        for old_status in ("verified", "rejected", "held_for_doc_update"):
+            with self.subTest(old_status=old_status):
+                erratum = self._verified_erratum()
+                erratum.status_id = old_status
+                erratum.save()
+                mock_send_mail.reset_mock()
+                self.client.force_login(self.rpc_user)
+                response = self.client.post(
+                    reverse("errata_rpc_reclassify", kwargs={"erratum_id": erratum.id}),
+                    self._reclassify_post_data(section="7", action="mark_reported"),
+                )
+                self.assertRedirects(
+                    response, reverse("errata_detail", kwargs={"pk": erratum.id})
+                )
+                erratum.refresh_from_db()
+                self.assertEqual(erratum.status_id, "reported")
+                self.assertIsNone(erratum.verifier_name)
+                self.assertIsNone(erratum.verifier_email)
+                self.assertIsNone(erratum.verified_at)
+                self.assertEqual(erratum.section, "7")
+                message = MailMessage.objects.latest("id")
+                self.assertIn("original@example.com", message.cc)
+                self.assertIn(
+                    f"Its status was {Status.objects.get(slug=old_status).name}.",
+                    message.body,
+                )
+                mock_send_mail.delay.assert_called_once_with(message.pk)
+                # It can be classified again, and the history has who did what.
+                self.assertTrue(can_classify(self.rpc_user, erratum.id))
+                returned, classified = erratum.history.all()[:2]
+                self.assertEqual(returned.history_user, self.rpc_user)
+                self.assertEqual(classified.verifier_name, "Original Verifier")
+
+    @patch("errata.views.send_erratum_returned_notification")
+    def test_rpc_return_to_reported_does_not_require_named_party(self, mock_notify):
+        erratum = self._verified_erratum()
+        self.client.force_login(self.rpc_user)
+        self.client.post(
+            reverse("errata_rpc_reclassify", kwargs={"erratum_id": erratum.id}),
+            self._reclassify_post_data(
+                on_behalf_of="other",
+                verifier_name="",
+                verifier_email="",
+                action="mark_reported",
+            ),
+        )
+        erratum.refresh_from_db()
+        self.assertEqual(erratum.status_id, "reported")
+        mock_notify.assert_called_once()
+
+    @patch("errata.views.send_erratum_returned_notification")
+    def test_rpc_return_to_reported_with_invalid_edits_changes_nothing(
+        self, mock_notify
+    ):
+        erratum = self._verified_erratum()
+        self.client.force_login(self.rpc_user)
+        response = self.client.post(
+            reverse("errata_rpc_reclassify", kwargs={"erratum_id": erratum.id}),
+            self._reclassify_post_data(section="", action="mark_reported"),
+        )
+        self.assertEqual(response.status_code, 200)
+        erratum.refresh_from_db()
+        self.assertEqual(erratum.status_id, "verified")
+        self.assertEqual(erratum.verifier_name, "Original Verifier")
+        mock_notify.assert_not_called()
+
+    @patch("errata.views.send_erratum_returned_notification")
+    def test_verifier_cannot_return_erratum_to_reported(self, mock_notify):
+        erratum = self._verified_erratum()
+        verifier = UserFactory(roles=[["ad", "iesg"], ["ad", "ops"]])
+        self.client.force_login(verifier)
+        response = self.client.post(
+            reverse("errata_rpc_reclassify", kwargs={"erratum_id": erratum.id}),
+            self._reclassify_post_data(action="mark_reported"),
+        )
+        self.assertEqual(response.status_code, 403)
+        erratum.refresh_from_db()
+        self.assertEqual(erratum.status_id, "verified")
+        mock_notify.assert_not_called()
+
     def test_rpc_force_metadata_update_get_returns_200(self):
         self.client.force_login(self.rpc_user)
         response = self.client.get(reverse("errata_rpc_force_metadata_update"))
