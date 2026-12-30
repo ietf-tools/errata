@@ -171,8 +171,15 @@ class VerificationScopeTest(TestCase):
         self.assertEqual(scope, VerificationScope())
         self.assertFalse(scope)
 
-    def test_iesg_ad_without_area_role_grants_empty_scope(self):
-        self.assertFalse(verification_scope(UserFactory(roles=[["ad", "iesg"]])))
+    def test_iesg_ad_without_area_role_gets_only_sponsored_rfcs(self):
+        user = UserFactory(roles=[["ad", "iesg"]])
+        scope = verification_scope(user)
+        self.assertEqual(scope, VerificationScope(sponsor_email=user.email))
+        self.assertTrue(scope)
+
+    def test_iesg_ad_without_area_role_or_email_grants_empty_scope(self):
+        user = UserFactory(roles=[["ad", "iesg"]], email="")
+        self.assertFalse(verification_scope(user))
 
     def test_area_role_requires_iesg_role(self):
         self.assertFalse(verification_scope(UserFactory(roles=[["ad", "ops"]])))
@@ -180,7 +187,8 @@ class VerificationScopeTest(TestCase):
     def test_iesg_ad_gets_their_area(self):
         user = UserFactory(roles=[["ad", "iesg"], ["ad", "ops"]])
         self.assertEqual(
-            verification_scope(user), VerificationScope(areas=frozenset({"ops"}))
+            verification_scope(user),
+            VerificationScope(areas=frozenset({"ops"}), sponsor_email=user.email),
         )
 
     def test_each_area_is_granted_by_its_ad_role(self):
@@ -238,6 +246,7 @@ class VerificationScopeTest(TestCase):
                 areas=frozenset({"sec"}),
                 groups=frozenset({"cfrg"}),
                 streams=frozenset({"ise"}),
+                sponsor_email=user.email,
             ),
         )
 

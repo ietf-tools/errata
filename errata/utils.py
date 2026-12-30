@@ -75,6 +75,16 @@ def unverified_errata(user):
         )
     if scope.streams:
         queries_to_union.append(Q(rfc_metadata__stream__in=scope.streams))
+    if scope.sponsor_email:
+        # The datatracker puts RFCs from outside a working group in the General
+        # Area, whichever area their sponsoring AD is in.
+        queries_to_union.append(
+            Q(
+                rfc_metadata__stream="ietf",
+                rfc_metadata__group_acronym="none",
+                rfc_metadata__doc_ad_email__iexact=scope.sponsor_email,
+            )
+        )
     combined_queries = reduce(operator.or_, queries_to_union)
     return unverified.filter(combined_queries)
 

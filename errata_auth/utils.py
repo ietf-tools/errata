@@ -136,9 +136,20 @@ class VerificationScope:
     # Groups whose RFCs are in scope, whatever the stream
     groups: frozenset = frozenset()
     streams: frozenset = frozenset()
+    # Address of a current AD, matched against the sponsoring AD of IETF stream
+    # RFCs that did not come from a working group
+    sponsor_email: str = ""
 
     def __bool__(self):
-        return any([self.areas, self.ietf_groups, self.groups, self.streams])
+        return any(
+            [
+                self.areas,
+                self.ietf_groups,
+                self.groups,
+                self.streams,
+                self.sponsor_email,
+            ]
+        )
 
 
 def verification_scope(user):
@@ -146,7 +157,9 @@ def verification_scope(user):
     user_roles = {tuple(role) for role in getattr(user, "roles", [])}
     areas = set()
     ietf_groups = set()
+    sponsor_email = ""
     if ("ad", "iesg") in user_roles:
+        sponsor_email = user.email
         for area in IETF_AREAS:
             if ("ad", area) in user_roles:
                 areas.add(area)
@@ -164,13 +177,14 @@ def verification_scope(user):
         ietf_groups=frozenset(ietf_groups),
         groups=frozenset(g for r, g in GROUP_ROLES.items() if r in user_roles),
         streams=frozenset(s for r, s in STREAM_ROLES.items() if r in user_roles),
+        sponsor_email=sponsor_email,
     )
 
 
 def is_verifier(user):
     user_roles = {tuple(role) for role in getattr(user, "roles", [])}
-    # ["ad", "iesg"] passes on its own, even though it grants an empty
-    # VerificationScope without an area or group role.
+    # ["ad", "iesg"] passes on its own, even though without an area or group
+    # role it grants only the RFCs the AD sponsored.
     passing_roles = [("ad", "iesg"), *STREAM_ROLES, *GROUP_ROLES]
     passes_test = any([role in user_roles for role in passing_roles])
     return passes_test

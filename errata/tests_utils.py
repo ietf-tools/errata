@@ -7,7 +7,12 @@ from django.test import TestCase
 
 from errata.factories import ErratumFactory, RfcMetadataFactory, UserFactory
 from errata.models import ErratumType, GroupReplacement, Status
-from errata.utils import counts_per_authority, errata_json, unverified_errata
+from errata.utils import (
+    can_classify,
+    counts_per_authority,
+    errata_json,
+    unverified_errata,
+)
 
 
 def _verifier(**roles_kwargs):
@@ -347,6 +352,71 @@ class UnverifiedErratumVerifierTest(TestCase):
         self.assertIn(self.ise_erratum, result)
         self.assertNotIn(self.iab_erratum, result)
         self.assertNotIn(self.art_erratum, result)
+
+
+class SponsoringADTest(TestCase):
+    """An AD may verify errata on the non-WG RFCs they sponsored"""
+
+    def setUp(self):
+        self.sponsor = UserFactory(roles=[["ad", "iesg"], ["ad", "ops"]])
+
+    def sponsored_erratum(self, **kwargs):
+        metadata = dict(
+            stream="ietf",
+            group_acronym="none",
+            area_acronym="gen",
+            doc_ad_email=self.sponsor.email,
+        )
+        return ErratumFactory(rfc_metadata=RfcMetadataFactory(**(metadata | kwargs)))
+
+    def test_sponsor_sees_and_can_classify(self):
+        erratum = self.sponsored_erratum()
+        self.assertIn(erratum, unverified_errata(self.sponsor))
+        self.assertTrue(can_classify(self.sponsor, erratum.id))
+
+    def test_email_case_is_ignored(self):
+        erratum = self.sponsored_erratum(doc_ad_email=self.sponsor.email.upper())
+        self.assertIn(erratum, unverified_errata(self.sponsor))
+
+    def test_sponsor_without_area_role_sees_erratum(self):
+        self.sponsor.roles = [["ad", "iesg"]]
+        self.assertIn(self.sponsored_erratum(), unverified_errata(self.sponsor))
+
+    def test_other_ad_does_not_see_erratum(self):
+        other = UserFactory(roles=[["ad", "iesg"], ["ad", "ops"]])
+        self.assertNotIn(self.sponsored_erratum(), unverified_errata(other))
+
+    def test_gen_ad_keeps_access(self):
+        gen_ad = UserFactory(roles=[["ad", "iesg"], ["ad", "gen"]])
+        self.assertIn(self.sponsored_erratum(), unverified_errata(gen_ad))
+
+    def test_former_ad_does_not_see_erratum(self):
+        erratum = self.sponsored_erratum()
+        for roles in ([], [["ad", "ops"]], [["chair", "ise"]]):
+            with self.subTest(roles=roles):
+                self.sponsor.roles = roles
+                self.assertNotIn(erratum, unverified_errata(self.sponsor))
+
+    def test_area_assignment_does_not_remove_sponsors_access(self):
+        erratum = self.sponsored_erratum(area_assignment="sec")
+        sec_ad = UserFactory(roles=[["ad", "iesg"], ["ad", "sec"]])
+        self.assertIn(erratum, unverified_errata(self.sponsor))
+        self.assertIn(erratum, unverified_errata(sec_ad))
+
+    def test_working_group_rfc_is_not_included(self):
+        erratum = self.sponsored_erratum(group_acronym="quic", area_acronym="wit")
+        self.assertNotIn(erratum, unverified_errata(self.sponsor))
+
+    def test_other_streams_are_not_included(self):
+        for stream in ("ise", "iab", "irtf", "editorial", "legacy"):
+            with self.subTest(stream=stream):
+                erratum = self.sponsored_erratum(stream=stream, area_acronym="")
+                self.assertNotIn(erratum, unverified_errata(self.sponsor))
+
+    def test_ad_without_email_does_not_match_rfc_without_sponsor(self):
+        erratum = self.sponsored_erratum(doc_ad_email="")
+        user = UserFactory(roles=[["ad", "iesg"], ["ad", "ops"]], email="")
+        self.assertNotIn(erratum, unverified_errata(user))
 
 
 class ErrataJsonTest(TestCase):
