@@ -177,6 +177,38 @@ def send_new_erratum_notification(erratum, user):
         send_mail_task.delay(mail_message.pk)
 
 
+def send_duplicate_report_notification(staged_erratum, duplicate_of, user):
+    """Tell a reporter that their report was deleted as a duplicate
+
+    ``duplicate_of`` is the Erratum it duplicates, or None if the RPC didn't say.
+    The report is deleted by now, so the message includes a copy of it.
+    """
+    subject = f"[Errata Not Added: Duplicate] RFC{staged_erratum.rfc_number}"
+    body = render_to_string(
+        "errata/email/duplicate_report.txt",
+        {
+            "erratum": staged_erratum,
+            "duplicate_of": duplicate_of,
+            "base_url": settings.BASE_URL,
+        },
+    )
+    try:
+        mail_message = MailMessage.objects.create(
+            subject=subject,
+            body=body,
+            sender=user,
+            to=[staged_erratum.submitter_email],
+            cc=["rfc-editor@rfc-editor.org"],
+        )
+    except ValidationError:
+        logger.error(
+            f"Unable to construct message to send with subject {subject} "
+            f"- to: {staged_erratum.submitter_email}"
+        )
+        return
+    send_mail_task.delay(mail_message.pk)
+
+
 def send_erratum_classified_notification(erratum, user):
     subject = (
         f"[Errata {erratum.status.name}] "

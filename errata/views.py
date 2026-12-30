@@ -22,6 +22,7 @@ from .forms import (
     AreaAssignmentForm,
     ChooseRfcForm,
     ConfirmExistingErrataReadForm,
+    DuplicateReportForm,
     EditErratumForm,
     EditStagedErratumForm,
     ErrataSearchForm,
@@ -31,7 +32,11 @@ from .forms import (
     RfcNumberListForm,
     StagedErrataFilterForm,
 )
-from .mail import send_erratum_classified_notification, send_new_erratum_notification
+from .mail import (
+    send_duplicate_report_notification,
+    send_erratum_classified_notification,
+    send_new_erratum_notification,
+)
 from .models import (
     AreaAssignment,
     Erratum,
@@ -353,10 +358,20 @@ def staged_bulk_delete(request):
 @role_required("rpc")
 def staged_confirm_delete(request, staged_erratum_id):
     staged_erratum = get_object_or_404(StagedErratum, id=staged_erratum_id)
+    duplicate_form = DuplicateReportForm(rfc_number=staged_erratum.rfc_number)
     if request.method == "POST":
         action = request.POST.get("action")
         reason = _delete_reason(request)
-        if action == "delete" and reason is not None:
+        is_duplicate = reason == ScreeningDecision.Decision.DUPLICATE
+        if is_duplicate:
+            duplicate_form = DuplicateReportForm(
+                request.POST, rfc_number=staged_erratum.rfc_number
+            )
+        if (
+            action == "delete"
+            and reason is not None
+            and (not is_duplicate or duplicate_form.is_valid())
+        ):
             with transaction.atomic():
                 staged_erratum = get_object_or_404(
                     StagedErratum.objects.select_for_update(), id=staged_erratum_id
@@ -365,6 +380,12 @@ def staged_confirm_delete(request, staged_erratum_id):
                 record_decision(staged_erratum, reason, request.user)
                 staged_erratum.delete()
             logger.info(f"Deleted staged erratum {staged_erratum_id} as {reason}")
+            if is_duplicate:
+                send_duplicate_report_notification(
+                    staged_erratum,
+                    duplicate_form.cleaned_data["duplicate_of"],
+                    request.user,
+                )
             return redirect(_staged_queue_url(likely_spam))
         else:
             pass
@@ -374,6 +395,7 @@ def staged_confirm_delete(request, staged_erratum_id):
         dict(
             erratum=staged_erratum,
             delete_reasons=ScreeningDecision.DELETE_REASONS,
+            duplicate_form=duplicate_form,
             queue_url=_staged_queue_url(staged_erratum.likely_spam),
         ),
     )

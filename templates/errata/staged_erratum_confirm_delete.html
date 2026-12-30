@@ -18,9 +18,20 @@
                 {% csrf_token %}
                 <input type="hidden" name="action" value="delete">
                 {% for reason in delete_reasons %}
+                {% if reason.value != "duplicate" %}
                 <button type="submit" class="btn btn-warning" name="reason" value="{{ reason.value }}">Delete ({{ reason.label }})</button>
+                {% endif %}
                 {% endfor %}
                 <a href="{{ queue_url }}" class="btn btn-info">Cancel</a>
+            </form>
+            <hr>
+            {# A form of its own, so that pressing Enter in the field can't delete the report as spam. #}
+            <form method="POST" novalidate>
+                {% csrf_token %}
+                <input type="hidden" name="action" value="delete">
+                <input type="hidden" name="reason" value="duplicate">
+                {% bootstrap_form duplicate_form %}
+                <button type="submit" class="btn btn-warning">Delete (Duplicate) and Notify Reporter</button>
             </form>
         </div>
     </div>

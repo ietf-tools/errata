@@ -10,11 +10,13 @@ from errata.factories import (
     ErratumFactory,
     RfcMetadataFactory,
     RpcUserFactory,
+    StagedErratumFactory,
     UserFactory,
 )
 from errata.mail import (
     build_monthly_report,
     get_ad_emails,
+    send_duplicate_report_notification,
     send_erratum_classified_notification,
     send_new_erratum_notification,
     strip_garbage,
@@ -387,6 +389,46 @@ class SendNewErratumNotificationTest(TestCase):
             send_new_erratum_notification(erratum, self.user)
         mock_task.delay.assert_not_called()
         self.assertIn("Unable to construct message", cm.output[0])
+
+
+class SendDuplicateReportNotificationTest(TestCase):
+    def setUp(self):
+        self.user = RpcUserFactory()
+        self.staged = StagedErratumFactory(
+            rfc_metadata=RfcMetadataFactory(title="Cats & Dogs"),
+            orig_text="a < b",
+            submitted_at=datetime.datetime(2026, 12, 1, tzinfo=datetime.UTC),
+        )
+
+    @patch("errata.mail.send_mail_task")
+    def test_includes_the_deleted_report(self, mock_task):
+        self.staged.delete()
+        send_duplicate_report_notification(self.staged, None, self.user)
+        msg = MailMessage.objects.get()
+        self.assertEqual(
+            msg.subject, f"[Errata Not Added: Duplicate] RFC{self.staged.rfc_number}"
+        )
+        self.assertEqual(msg.to, ["submitter@example.com"])
+        self.assertEqual(msg.cc, ["rfc-editor@rfc-editor.org"])
+        for text in (
+            '"Cats & Dogs"',
+            "Date Reported: 2026-12-01",
+            "Section 1 says:",
+            "a < b",
+            "Corrected text",
+            "Test notes",
+        ):
+            with self.subTest(text=text):
+                self.assertIn(text, msg.body)
+        mock_task.delay.assert_called_once_with(msg.pk)
+
+    @patch("errata.mail.send_mail_task")
+    def test_bad_address_is_logged(self, mock_task):
+        self.staged.submitter_email = "not an address <"
+        with self.assertLogs("errata.mail", level="ERROR") as cm:
+            send_duplicate_report_notification(self.staged, None, self.user)
+        self.assertIn("Unable to construct message", cm.output[0])
+        mock_task.delay.assert_not_called()
 
 
 class SendErratumClassifiedNotificationTest(TestCase):
