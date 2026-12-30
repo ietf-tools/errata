@@ -3,6 +3,7 @@
 
 {% block content %}
 <h1>Reported errata you can classify</h1>
+<p>See <a href="https://www.rfc-editor.org/series/errata/how-to-verify/" rel="noopener" target="_blank">How to Verify RFC Errata</a> for instructions.</p>
 <div class="btn-group mb-2" role="group" aria-label="Show errata reported within">
     {% for value, label in within_choices %}
         <a href="?within={{ value }}" class="btn btn-outline-primary{% if value == selected_within %} active{% endif %}"{% if value == selected_within %} aria-current="true"{% endif %}>{{ label }}</a>

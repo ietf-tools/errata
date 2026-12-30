@@ -23,6 +23,7 @@
                         {% endif %}
                         {% if user|has_role:"rpc,verifier" %}
                             <a href="{% url 'errata_reported_list' %}" class="btn btn-primary">Verify Reported Errata</a>
+                            <a href="https://www.rfc-editor.org/series/errata/how-to-verify/" rel="noopener" target="_blank" class="btn btn-outline-primary">How to Verify</a>
                         {% endif %}
                     </div>
                     {% if user|has_role:"rpc" %}
