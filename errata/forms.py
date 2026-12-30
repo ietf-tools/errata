@@ -129,6 +129,33 @@ class ChooseRfcForm(forms.Form):
         return rfc_number
 
 
+class DuplicateReportForm(forms.Form):
+    duplicate_of = forms.IntegerField(
+        required=False,
+        min_value=1,
+        label="Duplicate of Errata ID",
+        help_text="Leave blank if the other report has no Errata ID yet.",
+    )
+
+    def __init__(self, *args, rfc_number, **kwargs):
+        self.rfc_number = rfc_number
+        super().__init__(*args, **kwargs)
+
+    def clean_duplicate_of(self):
+        """Return the Erratum with the given ID, or None if none was given"""
+        erratum_id = self.cleaned_data["duplicate_of"]
+        if erratum_id is None:
+            return None
+        erratum = Erratum.objects.filter(
+            pk=erratum_id, rfc_number=self.rfc_number
+        ).first()
+        if erratum is None:
+            raise forms.ValidationError(
+                f"RFC {self.rfc_number} has no erratum with ID {erratum_id}."
+            )
+        return erratum
+
+
 # Confirm form to ensure user has read existing errata before proceeding
 class ConfirmExistingErrataReadForm(forms.Form):
     confirm = forms.BooleanField(

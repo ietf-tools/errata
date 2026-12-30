@@ -1574,6 +1574,71 @@ class RpcViewTest(TestCase):
         self.assertEqual(len(cm.output), 1)
         self.assertIn(f"Deleted staged erratum {staged_id}", cm.output[0])
 
+    def _delete_as_duplicate(self, **data):
+        self.client.force_login(self.rpc_user)
+        return self.client.post(
+            reverse(
+                "errata_staged_confirm_delete",
+                kwargs={"staged_erratum_id": self.staged.id},
+            ),
+            {"action": "delete", "reason": "duplicate", **data},
+        )
+
+    @patch("errata.mail.send_mail_task")
+    def test_staged_delete_as_duplicate_notifies_reporter(self, mock_send_mail):
+        existing = ErratumFactory(rfc_metadata=self.staged.rfc_metadata)
+        response = self._delete_as_duplicate(duplicate_of=existing.pk)
+        self.assertRedirects(response, reverse("errata_staged_list"))
+        self.assertFalse(StagedErratum.objects.filter(id=self.staged.id).exists())
+        message = MailMessage.objects.get()
+        self.assertEqual(message.to, [self.staged.submitter_email])
+        self.assertIn(
+            reverse("errata_detail", kwargs={"pk": existing.pk}), message.body
+        )
+        mock_send_mail.delay.assert_called_once_with(message.pk)
+
+    @patch("errata.mail.send_mail_task")
+    def test_staged_delete_as_duplicate_does_not_need_an_id(self, mock_send_mail):
+        for data in ({}, {"duplicate_of": ""}):
+            with self.subTest(data=data):
+                self.staged = StagedErratumFactory(entry_status="submitted")
+                self._delete_as_duplicate(**data)
+                self.assertFalse(
+                    StagedErratum.objects.filter(id=self.staged.id).exists()
+                )
+                self.assertNotIn("/eid", MailMessage.objects.latest("id").body)
+        self.assertEqual(MailMessage.objects.count(), 2)
+
+    def test_staged_delete_as_duplicate_refuses_a_wrong_id(self):
+        other_rfcs = ErratumFactory()
+        for wrong in (other_rfcs.pk, 999999999999, 0, "abc"):
+            with self.subTest(wrong=wrong):
+                response = self._delete_as_duplicate(duplicate_of=wrong)
+                self.assertEqual(response.status_code, 200)
+                self.assertIn("duplicate_of", response.context["duplicate_form"].errors)
+        self.assertTrue(StagedErratum.objects.filter(id=self.staged.id).exists())
+        self.assertFalse(MailMessage.objects.exists())
+
+    def test_staged_delete_for_other_reasons_notifies_nobody(self):
+        for reason in ("spam", "other"):
+            with self.subTest(reason=reason):
+                self.staged = StagedErratumFactory(entry_status="submitted")
+                self._delete_as_duplicate(reason=reason, duplicate_of="abc")
+                self.assertFalse(
+                    StagedErratum.objects.filter(id=self.staged.id).exists()
+                )
+        self.assertFalse(MailMessage.objects.exists())
+
+    def test_staged_bulk_delete_as_duplicate_notifies_nobody(self):
+        staged = StagedErratumFactory(entry_status="submitted")
+        self.client.force_login(self.rpc_user)
+        self.client.post(
+            reverse("errata_staged_bulk_delete"),
+            {"selected": [staged.pk], "reason": "duplicate"},
+        )
+        self.assertFalse(StagedErratum.objects.filter(pk=staged.pk).exists())
+        self.assertFalse(MailMessage.objects.exists())
+
     def test_staged_rpc_edit_get_returns_200(self):
         self.client.force_login(self.rpc_user)
         response = self.client.get(
