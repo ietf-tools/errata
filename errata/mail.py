@@ -182,8 +182,6 @@ def send_erratum_classified_notification(erratum, user):
         f"[Errata {erratum.status.name}] "
         f"RFC{erratum.rfc_metadata.rfc_number} ({erratum.id})"
     )
-    metadata = erratum.rfc_metadata
-    stream = metadata.stream
     # The RFC Production Center is the verifying authority for editorial errata
     # it classifies itself. But when the RPC reclassifies on behalf of a named
     # other party (recorded as a verifier_email that isn't the acting user's),
@@ -203,12 +201,40 @@ def send_erratum_classified_notification(erratum, user):
             "verifying_party": verifying_party,
         },
     )
-    to = []
-    cc = []
     # CC the verifying party recorded on the erratum. This is usually the
     # classifying user, but when the RPC reclassifies on behalf of someone
     # else it is that other party, so trust the erratum rather than the user.
-    verifier_email = erratum.verifier_email
+    verifier_email = None if rpc_classifying_editorial else erratum.verifier_email
+    _send_to_classification_recipients(erratum, user, subject, body, verifier_email)
+
+
+def send_erratum_returned_notification(erratum, user, old_status, old_verifier_email):
+    """Tell those who heard that an erratum was classified that it no longer is
+
+    The erratum has already been returned to Reported, which clears its verifier,
+    so the caller passes the status and verifier it had.
+    """
+    subject = (
+        f"[Errata Returned to Reported] "
+        f"RFC{erratum.rfc_metadata.rfc_number} ({erratum.id})"
+    )
+    body = render_to_string(
+        "errata/email/erratum_classified.txt",
+        {
+            "erratum": erratum,
+            "base_url": settings.BASE_URL,
+            "returned_from": old_status,
+        },
+    )
+    _send_to_classification_recipients(erratum, user, subject, body, old_verifier_email)
+
+
+def _send_to_classification_recipients(erratum, user, subject, body, verifier_email):
+    """Send a message to everyone who is told how an erratum was classified"""
+    metadata = erratum.rfc_metadata
+    stream = metadata.stream
+    to = []
+    cc = []
     if erratum.erratum_type.slug == "technical":
         if stream == "legacy":
             to.append(erratum.submitter_email)
@@ -253,8 +279,7 @@ def send_erratum_classified_notification(erratum, user):
                 cc.append(metadata.resolved_group_list_email)
             cc.append("iana@iana.org")
     else:
-        if not rpc_classifying_editorial:
-            cc.append(verifier_email)
+        cc.append(verifier_email)
         if stream == "legacy":
             to.append(erratum.submitter_email)
             cc.extend(metadata.author_emails)

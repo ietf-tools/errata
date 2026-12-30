@@ -16,6 +16,7 @@ from errata.mail import (
     build_monthly_report,
     get_ad_emails,
     send_erratum_classified_notification,
+    send_erratum_returned_notification,
     send_new_erratum_notification,
     strip_garbage,
 )
@@ -670,6 +671,65 @@ class SendErratumClassifiedNotificationTest(TestCase):
             send_erratum_classified_notification(erratum, self.user)
         mock_task.delay.assert_not_called()
         self.assertIn("Unable to construct message", cm.output[0])
+
+
+class SendErratumReturnedNotificationTest(TestCase):
+    @patch("errata.mail.send_mail_task")
+    def test_goes_to_those_told_of_the_classification(self, mock_task):
+        user = RpcUserFactory(email="rpc@example.com")
+        reported = Status.objects.get(slug="reported")
+        verified = Status.objects.get(slug="verified")
+        for stream in ("ietf", "iab", "irtf", "ise", "editorial", "legacy"):
+            for type_slug in ("technical", "editorial"):
+                with self.subTest(stream=stream, type_slug=type_slug):
+                    erratum = _fetch(
+                        ErratumFactory(
+                            rfc_metadata=RfcMetadataFactory(
+                                stream=stream,
+                                author_emails="author@example.com",
+                                group_list_email="list@example.com",
+                            ),
+                            erratum_type=ErratumType.objects.get(slug=type_slug),
+                            status=verified,
+                            submitter_email="submitter@example.com",
+                            verifier_name="Some Verifier",
+                            verifier_email="verifier@example.com",
+                        )
+                    )
+                    send_erratum_classified_notification(erratum, user)
+                    classified = MailMessage.objects.latest("id")
+                    erratum.status = reported
+                    erratum.verifier_name = None
+                    erratum.verifier_email = None
+                    send_erratum_returned_notification(
+                        erratum, user, verified, "verifier@example.com"
+                    )
+                    returned = MailMessage.objects.latest("id")
+                    self.assertNotEqual(returned.pk, classified.pk)
+                    self.assertCountEqual(returned.to, classified.to)
+                    self.assertCountEqual(returned.cc, classified.cc)
+                    self.assertIn("verifier@example.com", returned.cc)
+
+    @patch("errata.mail.send_mail_task")
+    def test_says_what_changed(self, mock_task):
+        erratum = _fetch(ErratumFactory(submitter_name="Some Submitter"))
+        send_erratum_returned_notification(
+            erratum,
+            RpcUserFactory(),
+            Status.objects.get(slug="held_for_doc_update"),
+            None,
+        )
+        msg = MailMessage.objects.latest("id")
+        self.assertEqual(
+            msg.subject,
+            f"[Errata Returned to Reported] RFC{erratum.rfc_number} ({erratum.id})",
+        )
+        self.assertIn("has been returned to Reported.", msg.body)
+        self.assertIn("Its status was Held for Document Update.", msg.body)
+        self.assertIn("Status: Reported\n", msg.body)
+        # The submitter's line, and not a second one naming a verifier
+        self.assertEqual(msg.body.lower().count("reported by:"), 1)
+        mock_task.delay.assert_called_once_with(msg.pk)
 
 
 class BuildMonthlyReportTest(TestCase):
