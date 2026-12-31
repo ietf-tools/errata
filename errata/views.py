@@ -51,7 +51,13 @@ from .screening import (
     spam_summary,
     with_likely_spam,
 )
-from .search import filter_reported_errata, filter_staged_errata, search_errata
+from .search import (
+    filter_reported_errata,
+    filter_staged_errata,
+    search_errata,
+    sort_reported_errata,
+    working_group_choices,
+)
 from .tasks import update_rfc_metadata_task
 from .utils import can_classify, unverified_errata, with_rfc_has_verified
 
@@ -490,57 +496,54 @@ def rpc_screening_statistics(request):
 REPORTED_LIST_TOC_THRESHOLD = 10
 
 
-def _within_filter(request):
-    """Return the (form, value) pair for the reported list's date filter.
+def _with_filters(url, values):
+    """Append the reported list's filters to ``url``, leaving out the defaults.
 
-    The value is the validated ``within`` query parameter, or "all" when it is
-    absent or unrecognized.
+    Carrying the filters in the URL is what keeps them alive across the classify
+    round trip: the classify page links back with them, and its redirects rebuild
+    them, so a reader who narrowed to "last 7 days" returns to that same view.
     """
-    form = ReportedErrataFilterForm(request.GET or None)
-    within = "all"
-    if form.is_bound and form.is_valid():
-        within = form.cleaned_data.get("within") or "all"
-    return form, within
-
-
-def _with_within(url, within):
-    """Append the reported list's date filter to ``url``, if one is in effect.
-
-    Carrying the filter in the URL is what keeps it alive across the classify
-    round trip: the classify page links back with it, and its redirects rebuild
-    it, so a reader who narrowed to "last 7 days" returns to that same view.
-    """
-    if not within or within == "all":
-        return url
-    return f"{url}?{urllib.parse.urlencode({'within': within})}"
+    chosen = {
+        name: value
+        for name, value in values.items()
+        if value != ReportedErrataFilterForm.DEFAULTS.get(name)
+    }
+    return f"{url}?{urllib.parse.urlencode(chosen)}" if chosen else url
 
 
 @role_required("rpc", "verifier")
 def reported_list(request):
-    # An unrecognized "within" value leaves the form invalid, which the filter
-    # treats as "all" -- a bad URL shows everything rather than an error.
-    filter_form, selected_within = _within_filter(request)
+    # A bad value in the URL is ignored rather than being an error.
+    filter_form = ReportedErrataFilterForm(request.GET or None)
+    values = filter_form.values()
     all_reported = unverified_errata(request.user)
     reported = with_rfc_has_verified(
-        filter_reported_errata(all_reported, filter_form)
-        .select_related("rfc_metadata__area_assignment")
-        .order_by("rfc_number")
+        sort_reported_errata(
+            filter_reported_errata(all_reported, filter_form), values["sort"]
+        ).select_related("rfc_metadata__area_assignment", "status", "erratum_type")
     )
     sections = [
         {
-            "title": "Reported Technical",
-            "anchor": "reported-technical",
-            "errata": reported.filter(erratum_type__slug="technical"),
-        },
-        {
-            "title": "Reported Editorial",
-            "anchor": "reported-editorial",
-            "errata": reported.filter(erratum_type__slug="editorial"),
-        },
+            "title": f"Reported {slug.title()}",
+            "anchor": f"reported-{slug}",
+            "errata": reported.filter(erratum_type__slug=slug),
+        }
+        for slug in ("technical", "editorial")
+        if values["type"] in ("all", slug)
     ]
     total = reported.count()
+    is_narrowed = any(
+        values[name] != ReportedErrataFilterForm.DEFAULTS[name]
+        for name in ("within", "group", "type", "reporter")
+    )
     # Unnarrowed, the two counts are the same query; only pay for it when filtering.
-    total_unfiltered = total if selected_within == "all" else all_reported.count()
+    total_unfiltered = all_reported.count() if is_narrowed else total
+    # The date filter's links keep the other filters, but always give a "within".
+    others = _with_filters("", {**values, "within": "all"})
+    within_links = [
+        (value, label, f"{others}&within={value}" if others else f"?within={value}")
+        for value, label in REPORTED_WITHIN_CHOICES
+    ]
     return render(
         request,
         "errata/reported_list.html",
@@ -548,11 +551,18 @@ def reported_list(request):
             sections=sections,
             total=total,
             total_unfiltered=total_unfiltered,
-            hidden_count=total_unfiltered - total,
-            within_choices=REPORTED_WITHIN_CHOICES,
-            selected_within=selected_within,
-            # Suffix for links out to the classify page, so the filter survives.
-            within_query=_with_within("", selected_within),
+            is_narrowed=is_narrowed,
+            within_links=within_links,
+            selected_within=values["within"],
+            # Unbound, so that it shows the values in use and no validation marks.
+            filter_form=ReportedErrataFilterForm(
+                initial=values,
+                group_choices=working_group_choices(all_reported, values["group"]),
+            ),
+            # Where to go to see everything, in the same order
+            show_all_url=_with_filters(request.path, {"sort": values["sort"]}),
+            # Suffix for links out to the classify page, so the filters survive.
+            filter_query=_with_filters("", values),
             show_toc=total > REPORTED_LIST_TOC_THRESHOLD,
         ),
     )
@@ -571,11 +581,11 @@ def reported_classify(request, erratum_id: int):
     # Make sure this user can manipulate this erratum
     if not can_classify(request.user, erratum_id):
         raise Http404
-    # The list's date filter rides along in the query string. The form posts to
-    # the current URL, so it is still here on POST and can be put back on both
+    # The list's filters ride along in the query string. The form posts to the
+    # current URL, so they are still here on POST and can be put back on both
     # redirect targets.
-    _, within = _within_filter(request)
-    list_url = _with_within(reverse("errata_reported_list"), within)
+    filters = ReportedErrataFilterForm(request.GET or None).values()
+    list_url = _with_filters(reverse("errata_reported_list"), filters)
     if request.method == "POST":
         form = EditErratumForm(data=request.POST, instance=erratum)
         if form.is_valid():
@@ -583,12 +593,12 @@ def reported_classify(request, erratum_id: int):
             if action == "save":
                 form.save()
                 return redirect(
-                    _with_within(
+                    _with_filters(
                         reverse(
                             "errata_reported_classify",
                             kwargs={"erratum_id": erratum.id},
                         ),
-                        within,
+                        filters,
                     )
                 )
             elif action.startswith("mark_") and action[5:] in (

@@ -4,19 +4,22 @@
 {% block content %}
 <h1>Reported errata you can classify</h1>
 <div class="btn-group mb-2" role="group" aria-label="Show errata reported within">
-    {% for value, label in within_choices %}
-        <a href="?within={{ value }}" class="btn btn-outline-primary{% if value == selected_within %} active{% endif %}"{% if value == selected_within %} aria-current="true"{% endif %}>{{ label }}</a>
+    {% for value, label, url in within_links %}
+        <a href="{{ url }}" class="btn btn-outline-primary{% if value == selected_within %} active{% endif %}"{% if value == selected_within %} aria-current="true"{% endif %}>{{ label }}</a>
     {% endfor %}
 </div>
-{% if selected_within == "all" %}
-    <p class="text-muted">Total reported errata: {{ total }}</p>
+<form method="get" class="row g-2 align-items-end mb-3">
+    {% if selected_within != "all" %}{{ filter_form.within }}{% endif %}
+    <div class="col-sm-6 col-lg-3">{% bootstrap_field filter_form.group wrapper_class="" %}</div>
+    <div class="col-sm-6 col-lg-2">{% bootstrap_field filter_form.type wrapper_class="" %}</div>
+    <div class="col-sm-6 col-lg-3">{% bootstrap_field filter_form.reporter wrapper_class="" placeholder="" %}</div>
+    <div class="col-sm-6 col-lg-2">{% bootstrap_field filter_form.sort wrapper_class="" %}</div>
+    <div class="col-lg-2"><button type="submit" class="btn btn-primary">Apply</button></div>
+</form>
+{% if is_narrowed %}
+    <p class="text-muted">Showing {{ total }} of {{ total_unfiltered }} reported errata. <a href="{{ show_all_url }}">Show all</a></p>
 {% else %}
-    <p class="text-muted">
-        Showing {{ total }} of {{ total_unfiltered }} reported errata.
-        {% if hidden_count %}
-            <a href="?within=all">Show all</a> to include the {{ hidden_count }} reported earlier.
-        {% endif %}
-    </p>
+    <p class="text-muted">Total reported errata: {{ total }}</p>
 {% endif %}
 <div class="container mt-4">
   <div class="row">
@@ -74,8 +77,8 @@
                                     {% for erratum in rfc_group.list %}
                                         <div class="card mb-4">
                                             <div class="card-header bg-light text-dark">
-                                                <h4 class="mt-4">Errata-ID: {{ erratum.id }}</h4>
-                                                <a href="{% url 'errata_reported_classify' erratum_id=erratum.id%}{{ within_query }}" class="btn btn-primary">Classify</a>
+                                                <h4 class="mt-4">Errata-ID: {{ erratum.id }} in <a href="{{ erratum.rfc_number|rfc_info_url }}" rel="noopener" target="_blank">RFC {{ erratum.rfc_number }}</a></h4>
+                                                <a href="{% url 'errata_reported_classify' erratum_id=erratum.id%}{{ filter_query }}" class="btn btn-primary">Classify</a>
                                             </div>
                                             <div class="card-body">
                                                 <dl class="row">
@@ -149,13 +152,13 @@
                             </div>
                         </div>
                     {% empty %}
-                        <p class="text-muted mb-0">No {{ section.title|lower }} errata needing classification.</p>
+                        <p class="text-muted mb-0">No {{ section.title|lower }} errata {% if is_narrowed %}match these filters{% else %}needing classification{% endif %}.</p>
                     {% endfor %}
                 </div>
             </div>
         </div>
     {% endfor %}
-    {% if not total %}
+    {% if not total_unfiltered %}
         <p class="alert alert-info">No errata needing classification.</p>
     {% endif %}
     </div>
