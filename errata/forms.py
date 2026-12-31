@@ -149,21 +149,74 @@ REPORTED_WITHIN_CHOICES = [
     ("all", "All"),
 ]
 
+# The group filter's value for RFCs that didn't come from a working group
+NO_GROUP = "none"
+
 
 class ReportedErrataFilterForm(forms.Form):
-    """Narrow the reported errata list to recently reported entries.
+    """Narrow and sort the reported errata list.
 
     Long-standing reported errata accumulate for reasons unrelated to how
     promptly anyone works the list, so the default is "all" and narrowing is
     something the reader opts into to see what has arrived recently.
     """
 
+    # Each field's value when it is missing or not valid
+    DEFAULTS = {
+        "within": "all",
+        "group": "",
+        "type": "all",
+        "reporter": "",
+        "sort": "newest",
+    }
+
     within = CaseInsensitiveChoiceField(
         choices=REPORTED_WITHIN_CHOICES,
         required=False,
         initial="all",
         label="Reported within",
+        widget=forms.HiddenInput,
     )
+    # Not a ChoiceField: a group stays selected after its last erratum is classified.
+    group = forms.CharField(
+        max_length=40, required=False, label="Working group", widget=forms.Select
+    )
+    type = CaseInsensitiveChoiceField(
+        choices=[
+            ("all", "All"),
+            ("technical", "Technical"),
+            ("editorial", "Editorial"),
+        ],
+        required=False,
+        label="Type",
+    )
+    reporter = forms.CharField(max_length=80, required=False, label="Reporter's name")
+    sort = CaseInsensitiveChoiceField(
+        choices=[
+            ("newest", "Newest first"),
+            ("oldest", "Oldest first"),
+            ("group", "Working group"),
+        ],
+        required=False,
+        label="Sort by",
+    )
+
+    def __init__(self, *args, group_choices=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["group"].widget.choices = [("", "All"), *group_choices]
+
+    def clean_group(self):
+        return self.cleaned_data["group"].lower()
+
+    def values(self):
+        """Return every field's value, with the default for any that isn't valid"""
+        if self.is_bound:
+            self.is_valid()
+        cleaned = getattr(self, "cleaned_data", {})
+        return {
+            name: cleaned.get(name) or default
+            for name, default in self.DEFAULTS.items()
+        }
 
 
 class StagedErrataFilterForm(forms.Form):

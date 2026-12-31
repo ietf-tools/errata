@@ -5,8 +5,10 @@ from unittest.mock import patch
 
 from django.contrib import admin
 from django.core.exceptions import ValidationError
+from django.db import connection
 from django.forms.widgets import MultiWidget
 from django.test import RequestFactory, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -50,6 +52,7 @@ from errata.search import (
     filter_reported_errata,
     filter_staged_errata,
     search_errata,
+    working_group_choices,
 )
 from errata.utils import (
     can_classify,
@@ -1786,7 +1789,6 @@ class RpcViewTest(TestCase):
         self.assertNotContains(response, f"Errata-ID: {old.id} in <a")
         self.assertContains(response, f"Errata-ID: {self.erratum.id} in <a")
         self.assertContains(response, "Showing 1 of 2 reported errata.")
-        self.assertContains(response, "the 1 reported earlier")
 
     def test_reported_list_within_boundaries(self):
         # Each erratum falls inside exactly the windows at least as wide as its age.
@@ -1872,6 +1874,95 @@ class RpcViewTest(TestCase):
             "On this page",
         )
 
+    def test_reported_list_filters_combine_and_carry_over(self):
+        editorial = ErratumType.objects.get(slug="editorial")
+        rfc = RfcMetadataFactory(group_acronym="ntp", area_acronym="int")
+        wanted = ErratumFactory(
+            rfc_metadata=rfc, erratum_type=editorial, submitter_name="Zoë O'Hara"
+        )
+        ErratumFactory(rfc_metadata=rfc, submitter_name="Zoë O'Hara")
+        ErratumFactory(rfc_metadata=rfc, erratum_type=editorial)
+        ErratumFactory(erratum_type=editorial, submitter_name="Zoë O'Hara")
+        params = {"group": "NTP", "type": "editorial", "reporter": "zoë o'h"}
+        self.assertEqual(
+            self._reported_ids("Reported Editorial", **params), [wanted.id]
+        )
+        response = self.client.get(
+            reverse("errata_reported_list"), {**params, "within": "30", "sort": "group"}
+        )
+        self.assertContains(response, "Showing 1 of 5 reported errata.")
+        self.assertNotContains(response, "Reported Technical")
+        self.assertContains(
+            response, '<option value="ntp" selected>ntp (3)</option>', html=True
+        )
+        self.assertContains(response, 'href="/reported/list?sort=group">Show all')
+        others = "group=ntp&type=editorial&reporter=zo%C3%AB+o%27h&sort=group"
+        self.assertContains(
+            response, f'href="?{others.replace("&", "&amp;")}&amp;within=7"'
+        )
+        classify = reverse("errata_reported_classify", kwargs={"erratum_id": wanted.pk})
+        query = f"?within=30&{others}"
+        self.assertContains(response, f'href="{classify}{query.replace("&", "&amp;")}"')
+        with patch("errata.views.send_erratum_classified_notification"):
+            response = self.client.post(
+                classify + query, self.classify_post_data("mark_verified")
+            )
+        self.assertRedirects(response, reverse("errata_reported_list") + query)
+        # The group is still selected, though it has nothing left that matches.
+        response = self.client.get(response.url)
+        self.assertContains(response, "Showing 0 of 4 reported errata.")
+        self.assertContains(response, "No reported editorial errata match")
+        self.assertNotContains(response, "No errata needing classification")
+
+    def test_reported_list_ignores_only_the_bad_values(self):
+        self._int_erratum()
+        response = self._reported_ids(
+            "Reported Technical", group="testgroup", type="x", within="x", sort="x"
+        )
+        self.assertEqual(response, [self.erratum.id])
+
+    def test_reported_list_sorts(self):
+        Erratum.objects.all().delete()
+        now = timezone.now()
+        ids = {}
+        for group, days in (("zzz", (1, 50)), ("none", (0,)), ("aaa", (9, 30))):
+            rfc = RfcMetadataFactory(group_acronym=group)
+            for day in days:
+                ids[group, day] = ErratumFactory(
+                    rfc_metadata=rfc, submitted_at=now - datetime.timedelta(days=day)
+                ).id
+        none, zzz, aaa = (
+            [ids["none", 0]],
+            [ids["zzz", 1], ids["zzz", 50]],
+            [ids["aaa", 9], ids["aaa", 30]],
+        )
+        for sort, expected in (
+            ("newest", none + zzz + aaa),
+            ("oldest", zzz[::-1] + aaa[::-1] + none),
+            ("group", aaa + zzz + none),
+        ):
+            with self.subTest(sort=sort):
+                self.assertEqual(
+                    self._reported_ids("Reported Technical", sort=sort), expected
+                )
+
+    def test_reported_list_offers_only_groups_the_user_can_classify(self):
+        self._int_erratum("ntp")
+        self.client.force_login(self.ops_verifier)
+        response = self.client.get(reverse("errata_reported_list"))
+        self.assertContains(response, "testgroup (1)")
+        self.assertNotContains(response, "ntp")
+
+    def test_reported_list_queries_do_not_grow_with_errata(self):
+        self.client.force_login(self.rpc_user)
+        url = reverse("errata_reported_list")
+        with CaptureQueriesContext(connection) as before:
+            self.client.get(url)
+        for _ in range(5):
+            self._int_erratum()
+        with self.assertNumQueries(len(before)):
+            self.client.get(url)
+
     def _int_erratum(self, group_acronym="ntp", **kwargs):
         rfc = RfcMetadataFactory(
             stream="ietf",
@@ -1902,7 +1993,6 @@ class RpcViewTest(TestCase):
         self.client.force_login(self.ops_verifier)
         response = self.client.get(reverse("errata_reported_list"), {"within": "30"})
         self.assertContains(response, "Showing 1 of 2 reported errata.")
-        self.assertContains(response, "the 1 reported earlier")
 
     def test_reported_list_group_ad_sees_group_errata(self):
         ntp_erratum = self._int_erratum()
@@ -2733,6 +2823,39 @@ class FilterReportedErrataTest(TestCase):
 
     def test_within_matches_regardless_of_case(self):
         self.assertCountEqual(self.filtered({"within": "All"}), [self.recent, self.old])
+
+    def test_group(self):
+        def report(**kwargs):
+            return ErratumFactory(rfc_metadata=RfcMetadataFactory(**kwargs))
+
+        GroupReplacement.objects.create(
+            group="old",
+            replacement_group="new",
+            replacement_list_email="new@example.com",
+        )
+        new = [report(group_acronym="old"), report(group_acronym="new")]
+        no_group = [
+            report(group_acronym="none"),
+            report(group_acronym="gen", area_acronym="gen"),
+            report(group_acronym="sec", area_acronym=""),
+            report(group_acronym="app", stream="ise"),
+            report(group_acronym="none", stream="legacy"),
+        ]
+        irtf = report(group_acronym="cfrg", stream="irtf")
+        self.assertCountEqual(self.filtered({"group": "new"}), new)
+        self.assertCountEqual(self.filtered({"group": "old"}), [])
+        self.assertCountEqual(self.filtered({"group": "none"}), no_group)
+        self.assertCountEqual(self.filtered({"group": "cfrg"}), [irtf])
+        self.assertEqual(
+            working_group_choices(Erratum.objects.all(), "gone"),
+            [
+                ("cfrg", "cfrg (1)"),
+                ("gone", "gone (0)"),
+                ("new", "new (2)"),
+                ("testgroup", "testgroup (2)"),
+                ("none", "No working group (5)"),
+            ],
+        )
 
     def test_errata_without_a_submitted_date_are_only_in_all(self):
         # submitted_at is nullable in the schema; a null cannot satisfy a
